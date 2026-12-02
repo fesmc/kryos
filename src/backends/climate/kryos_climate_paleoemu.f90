@@ -31,7 +31,9 @@ module kryos_climate_paleoemu
     !                       anomaly (a colder or warmer climate with its pattern),
     !                       the bias correction of the file `bias` (e.g. PMIP4's
     !                       LGM minus the emulator's) times bias_scale and the NH
-    !                       ice-volume weight; beta_adj carries them into the
+    !                       ice-volume weight; alpha_ins times the change of the
+    !                       monthly TOA insolation from 0 ka at each latitude (an
+    !                       orbital response added to the emulator's); beta_adj carries them into the
     !                       precipitation, exp(beta_adj dT). beta_p, the lapse
     !                       rows' precipitation per K of elevation cooling, stays 0
     !                       by default: the emulator's dlogpr already holds the
@@ -120,6 +122,7 @@ module kryos_climate_paleoemu
         real(dp) :: scale_dtas = 1.0_dp                    ! the emulator's temperature anomaly times this
         character(len=PATH_LEN) :: bias = ""               ! the bias correction file ("" none)
         real(dp) :: bias_scale = 1.0_dp                    ! the bias correction times this (and the ice-volume weight)
+        real(dp) :: alpha_ins = 0.0_dp                     ! [K (W m-2)-1] the temperature per W m-2 of insolation change from 0 ka
         real(dp) :: scale_dto = 1.0_dp                     ! the ocean: scale_dto dto + dto_nsd dto_sd
         real(dp) :: dto_nsd   = 0.0_dp
         character(len=16) :: filter_start = "training"     ! the emulator's filters at a cold start: training, equilibrium
@@ -205,6 +208,8 @@ contains
         if (nml_has_param(ctx%par_file, ctx%instance, "bias")) call nml_read(ctx%par_file, ctx%instance, "bias", self%bias)
         if (nml_has_param(ctx%par_file, ctx%instance, "bias_scale")) &
             call nml_read(ctx%par_file, ctx%instance, "bias_scale", self%bias_scale)
+        if (nml_has_param(ctx%par_file, ctx%instance, "alpha_ins")) &
+            call nml_read(ctx%par_file, ctx%instance, "alpha_ins", self%alpha_ins)
         if (nml_has_param(ctx%par_file, ctx%instance, "scale_dto")) &
             call nml_read(ctx%par_file, ctx%instance, "scale_dto", self%scale_dto)
         if (nml_has_param(ctx%par_file, ctx%instance, "dto_nsd")) &
@@ -253,6 +258,7 @@ contains
         call log_msg(LOG_INFO, "kryos_climate_paleoemu", "emulator "//trim(self%file)//" ("//trim(self%emu%temperature)// &
                      "), grid "//trim(grid_name)//" "//to_str(self%nx)//" x "//to_str(self%ny)//", beta_p "// &
                      to_str(self%beta_p)//", beta_adj "//to_str(self%beta_adj)//", scale_dtas "//to_str(self%scale_dtas)//", bias "//trim(bias_txt)// &
+                     ", alpha_ins "//to_str(self%alpha_ins)// &
                      ", ocean: "//to_str(self%emu%nlev)//" levels "//to_str(self%emu%ocean_depth(1))//"-"// &
                      to_str(self%emu%ocean_depth(self%emu%nlev))//" m, scale_dto "//to_str(self%scale_dto)//", dto_nsd "// &
                      to_str(self%dto_nsd)//", filter_start "//trim(self%filter_start)//", ice "//trim(ice_txt(self)), &
@@ -457,7 +463,7 @@ contains
             call paleoemu_update(self%emu, st%t_eval, co2, H, zb, zs)
         end if
         call paleoemu_downscale(self%tgt, self%emu, scale=[self%scale_dtas, 1.0_dp], bias_scale=self%bias_scale, &
-                                beta=self%beta_adj)
+                                beta=self%beta_adj, alpha_ins=self%alpha_ins)
         call exports_put(self, st%t1)
         call ocean_put(self, st%t1)
     end subroutine step

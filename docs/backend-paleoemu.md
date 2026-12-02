@@ -109,7 +109,13 @@ and the floating surface `z_sl + (1 − ρ_i/ρ_sw) H` elsewhere.
   their spread), e.g. `bias_pmip34pc_mean.nc` (7 PMIP3, 4 PMIP4 and CESM2-PaleoCalibr;
   CNRM-CM5 has no ice surface). The paleo par files use none: with Greenland out of the
   emulator's inputs, its LGM is close to CESM-3Ma's own.
-- `beta_adj` (default 0.05, 5 %/K) carries both into the precipitation, exp(beta_adj ΔT).
+- `alpha_ins` (default 0, K per W m⁻²) adds `alpha_ins` times ΔQ, the monthly mean TOA
+  insolation of the orbit minus that of 0 ka at each cell's latitude (PaleoEmu's
+  `paleoemu_insolation`, Berger 1978): an orbital response on top of the emulator's. Unlike
+  `bias` it does not vanish at interglacials, and unlike `scale_dtas` it does not deepen the
+  glacial cold, so it can warm the LIG summers, which CESM-3Ma simulates ~2 K cooler than
+  PMIP4 at 40-90°N (its 5× orbital acceleration may damp the response).
+- `beta_adj` (default 0.05, 5 %/K) carries them into the precipitation, exp(beta_adj ΔT).
 
 **Filter start.** The emulator also sees CO2 and the regional ice volumes through
 exponential filters (3 and 10 kyr), its memory; they advance over the elapsed time.

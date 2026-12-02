@@ -349,6 +349,9 @@
     bias       = ""                            ! global: the bias correction file ("" none; PaleoEmu scripts/prep_bias_pmip4.jl,
                                                ! kryos_data/paleoemu/bias), weighted by the NH ice volume
     bias_scale = 1.0                           ! global: the bias correction times this
+    alpha_ins  = 0.0                           ! [K (W m-2)-1] global: plus alpha_ins times the monthly TOA insolation change
+                                               ! from 0 ka at each latitude (PaleoEmu's paleoemu_insolation): e.g. the warmer
+                                               ! LIG summers of PMIP4 than CESM-3Ma's
     scale_dto  = 1.0                           ! global: the ocean temperature change dto_lev = scale_dto dto + dto_nsd dto_sd
     dto_nsd    = 0.0                           ! global: (the emulator's annual ocean T change and its standard deviation)
     filter_start = "training"                  ! global: the emulator's slow filters (CO2, ice volume) at a cold start:
