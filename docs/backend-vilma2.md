@@ -292,7 +292,6 @@ The Earth part of `par/kryos_NH-ANT_plastic_vilma2_b1.nml`:
 &geo_nor
     backend     = "vilma2"
     grid        = "NH-32KM"              ! the ice grid
-    dt          = 100.0                  ! the cadence of geo_glob (a different value stops)
 /
 ```
 
