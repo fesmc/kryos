@@ -212,8 +212,6 @@
     name         = "z_bed"
     mode         = "transient"
     out_of_range = "error"
-    anomaly_ref  = "none"               ! "slice": the bed is z_bed_ref + the change since ref_time
-    ref_time     = 0.0                  ! [yr]
 /
 
 &topo_ant
