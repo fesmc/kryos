@@ -353,6 +353,12 @@
                                                ! "training" = the run's inputs + the lag of CESM-3Ma's trajectory at that
                                                ! time (its deglacial memory at 0 ka: anomalies ~0 at present day;
                                                ! equilibrium outside 0-3 Ma), "equilibrium" = the run's inputs
+    ice_source = "gather"                      ! global: the emulator's ice: "gather" = the core's (globe_ice: the background
+                                               ! with the domains merged in, against its spliced present day); "history" =
+                                               ! the training ice of ice_history at the evaluation time, against the emulator
+                                               ! file's reference (CESM-3Ma's own climate, whatever the domains' ice)
+    ice_history = ""                           ! global: the SICOPOLIS file of Willeit et al. (2019), ice_source = "history"
+                                               ! (kryos_data/paleoemu/sico_NH_H_zs_zb_Willeit_etal_2019.nc)
     out_emu   = "none"                         ! global: schedule of <instance>_emu.nc (the emulator on the CESM grid)
     to_ref    = ""                             ! port: the present-day ocean temperature on the port's grid, a var_defs group
                                                ! (as a snapshot's `to`, e.g. ismip7_to); "" = no ocean (no set A)

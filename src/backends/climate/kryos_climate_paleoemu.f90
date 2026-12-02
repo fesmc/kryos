@@ -5,9 +5,14 @@ module kryos_climate_paleoemu
     !
     !   paleoemu_climate_t  the global part (scope global, one per run) on its own
     !                       lon-lat grid (key `grid`, the background grid of
-    !                       [globe_ice]): the ice geometry and its reference come
-    !                       from the core (globe_ice: the background with the
-    !                       domains merged in), CO2 from the forcing (coef_co2), the
+    !                       [globe_ice]): the ice geometry and its reference come,
+    !                       as key ice_source says, from the core ("gather",
+    !                       default: globe_ice, the background with the domains
+    !                       merged in) or from the emulator's training ice
+    !                       ("history": the SICOPOLIS file of key ice_history at
+    !                       the evaluation time, against the emulator file's own
+    !                       reference ice, so that the emulator stays on CESM-3Ma's
+    !                       trajectory whatever the domains' ice), CO2 from the forcing (coef_co2), the
     !                       orbit from the forcing (orbit_ecc, orbit_obl,
     !                       orbit_per: the run's orbit, also the surface's
     !                       insolation; without them the emulator's own table at
@@ -82,7 +87,7 @@ module kryos_climate_paleoemu
     use kryos_climate,   only: climate_t, climate_opt_t
     use paleoemu,        only: paleoemu_class, paleoemu_target_class, paleoemu_init, paleoemu_set_reference, &
                                paleoemu_update, paleoemu_end, paleoemu_target_init, paleoemu_downscale, paleoemu_bias_init, &
-                               paleoemu_target_bilinear, paleoemu_write_init, paleoemu_write_step
+                               paleoemu_target_bilinear, paleoemu_write_init, paleoemu_write_step, paleoemu_ice_history
 
     implicit none
 
@@ -104,6 +109,8 @@ module kryos_climate_paleoemu
         real(dp) :: scale_dto = 1.0_dp                     ! the ocean: scale_dto dto + dto_nsd dto_sd
         real(dp) :: dto_nsd   = 0.0_dp
         character(len=16) :: filter_start = "training"     ! the emulator's filters at a cold start: training, equilibrium
+        character(len=16) :: ice_source = "gather"         ! the emulator's ice: gather (the core's) or history (ice_history)
+        character(len=PATH_LEN) :: ice_history = ""        ! the training ice (PaleoEmu's SICOPOLIS file), ice_source = history
         real(dp) :: day_year = 365.0_dp                    ! days of the run's year (pr: mm d-1 -> kg m-2 yr-1)
         type(paleoemu_class)        :: emu
         type(paleoemu_target_class) :: tgt                 ! the instance grid with its reference climate
@@ -189,6 +196,11 @@ contains
             call fesm_error(proc, "filter_start must be training or equilibrium", &
                             "instance "//trim(self%name)//": filter_start = "//trim(self%filter_start))
         end if
+        if (nml_has_param(ctx%par_file, ctx%instance, "ice_source")) &
+            call nml_read(ctx%par_file, ctx%instance, "ice_source", self%ice_source)
+        if (nml_has_param(ctx%par_file, ctx%instance, "ice_history")) &
+            call nml_read(ctx%par_file, ctx%instance, "ice_history", self%ice_history)
+        call ice_source_check(self, proc)
         grid_name = ""
         if (nml_has_param(ctx%par_file, ctx%instance, "grid")) call nml_read(ctx%par_file, ctx%instance, "grid", grid_name)
         if (len_trim(self%file) == 0 .or. len_trim(self%reference) == 0 .or. len_trim(grid_name) == 0) then
@@ -224,8 +236,37 @@ contains
                      to_str(self%beta_p)//", beta_adj "//to_str(self%beta_adj)//", scale_dtas "//to_str(self%scale_dtas)//", bias "//trim(bias_txt)// &
                      ", ocean: "//to_str(self%emu%nlev)//" levels "//to_str(self%emu%ocean_depth(1))//"-"// &
                      to_str(self%emu%ocean_depth(self%emu%nlev))//" m, scale_dto "//to_str(self%scale_dto)//", dto_nsd "// &
-                     to_str(self%dto_nsd)//", filter_start "//trim(self%filter_start), "instance "//trim(self%name))
+                     to_str(self%dto_nsd)//", filter_start "//trim(self%filter_start)//", ice "//trim(ice_txt(self)), &
+                     "instance "//trim(self%name))
     end subroutine global_init_
+
+    subroutine ice_source_check(self, proc)
+        ! ice_source is gather or history; history needs ice_history, an existing file.
+        class(paleoemu_climate_t), intent(in) :: self
+        character(len=*),          intent(in) :: proc
+        logical :: ok
+
+        select case (trim(self%ice_source))
+        case ("gather")
+        case ("history")
+            inquire(file=trim(self%ice_history), exist=ok)
+            if (len_trim(self%ice_history) == 0 .or. .not. ok) then
+                call fesm_error(proc, "ice_source = history needs ice_history, an existing file", &
+                                "instance "//trim(self%name)//": ice_history = `"//trim(self%ice_history)//"`")
+            end if
+        case default
+            call fesm_error(proc, "ice_source must be gather or history", &
+                            "instance "//trim(self%name)//": ice_source = "//trim(self%ice_source))
+        end select
+    end subroutine ice_source_check
+
+    function ice_txt(self) result(txt)
+        class(paleoemu_climate_t), intent(in) :: self
+        character(len=PATH_LEN+64) :: txt
+        txt = "the core's (gather)"
+        if (trim(self%ice_source) == "history") txt = "the training history "//trim(self%ice_history)// &
+                                                      " against the emulator's reference"
+    end function ice_txt
 
     subroutine level_axis(self)
         ! The ocean axis `level` [m, positive down] of dto_lev: the emulator's levels (its ports declare
@@ -358,22 +399,24 @@ contains
     end subroutine global_update_
 
     subroutine reference_set(self, what)
-        ! The reference ice (the spliced present day of globe_ice) on the emulator's ice grid.
+        ! The reference ice on the emulator's ice grid: with ice_source = gather the spliced present day of
+        ! globe_ice; with history the emulator file's own (set by paleoemu_init), that of the training ice.
         class(paleoemu_climate_t), intent(inout) :: self
         character(len=*),          intent(in)    :: what
 
         real(dp), allocatable :: H(:,:), zb(:,:), zs(:,:)
 
-        call geometry_get(self, self%hi_H_ice_ref, self%hi_z_bed_ref, self%hi_z_srf_ref, H, zb, zs, what)
-        call paleoemu_set_reference(self%emu, H, zb, zs)
+        if (trim(self%ice_source) == "gather") then
+            call geometry_get(self, self%hi_H_ice_ref, self%hi_z_bed_ref, self%hi_z_srf_ref, H, zb, zs, what)
+            call paleoemu_set_reference(self%emu, H, zb, zs)
+        end if
         self%ref_set = .true.
     end subroutine reference_set
 
     subroutine step(self, st, what)
         ! One emulator update at the evaluation time (the forcing time with clock = "forcing") with the
         ! run's orbit (the forcing's elements; without them the emulator's own table at that time), the
-        ! coefficient co2 and the ice geometry the core put; then the
-        ! exports at t1.
+        ! coefficient co2 and the ice of ice_source (geometry_now); then the exports at t1.
         class(paleoemu_climate_t), intent(inout) :: self
         type(step_time_t),         intent(in)    :: st
         character(len=*),          intent(in)    :: what
@@ -385,7 +428,7 @@ contains
                                                 "instance "//trim(self%name)//": PASS_BOUNDARY sets it")
         call require_published(self, self%hi_coef(1), "coef_co2", what)
         call fields_get(self%imports, self%hi_coef(1), co2)
-        call geometry_get(self, self%hi_H_ice, self%hi_z_bed, self%hi_z_srf, H, zb, zs, what)
+        call geometry_now(self, st, H, zb, zs, what)
         if (self%imports%f(self%hi_orbit(1))%published) then
             call fields_get(self%imports, self%hi_orbit(1), orb(1))
             call fields_get(self%imports, self%hi_orbit(2), orb(2))
@@ -437,6 +480,26 @@ contains
             call fill_poisson(d(:, :, k), MV, 1, .true.)
         end do
     end subroutine ocean_fill
+
+    subroutine geometry_now(self, st, H, zb, zs, what)
+        ! The emulator's ice on its ice grid: the geometry the core put (gather) or the training history at
+        ! the evaluation time (history).
+        class(paleoemu_climate_t), intent(in)  :: self
+        type(step_time_t),         intent(in)  :: st
+        real(dp), allocatable,     intent(out) :: H(:,:), zb(:,:), zs(:,:)
+        character(len=*),          intent(in)  :: what
+
+        integer :: nix, niy
+
+        select case (trim(self%ice_source))
+        case ("gather")
+            call geometry_get(self, self%hi_H_ice, self%hi_z_bed, self%hi_z_srf, H, zb, zs, what)
+        case ("history")
+            nix = size(self%emu%ice_lon); niy = size(self%emu%ice_lat)
+            allocate(H(nix, niy), zb(nix, niy), zs(nix, niy))
+            call paleoemu_ice_history(trim(self%ice_history), st%t_eval, H, zb, zs)
+        end select
+    end subroutine geometry_now
 
     subroutine geometry_get(self, hH, hb, hs, H, zb, zs, what)
         ! Three imports (ice thickness, bed, surface on the instance grid) on the emulator's ice grid.

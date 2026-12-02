@@ -70,6 +70,16 @@ takes the area-weighted mean of the instance cells whose centres it holds.
 | `coef_co2` | the forcing (`[forcing] coefs = "co2"`), through the globe's own rows `forcing -> climate_g` (lag 0) | every update |
 | `orbit_ecc`, `orbit_obl`, `orbit_per` (optional) | the forcing (`[forcing] orbit = "orbit"`), the same rows | every update |
 
+**The emulator's ice (`ice_source`).** By default (`"gather"`) the emulator steps on the
+geometry above: the domains' ice merged into the background, against the spliced present
+day. With `ice_source = "history"` it steps on its training ice instead, the SICOPOLIS file
+of Willeit et al. (2019) given by `ice_history` (PaleoEmu's `paleoemu_ice_history`, linear
+in time between its 1-kyr states), against the emulator file's own reference ice (CESM-3Ma
+at 0 ka, with its 3.2 m SLE Scandinavian cap). The climate is then CESM-3Ma's own along its
+trajectory, whatever the domains' ice: the emulator never leaves its training states, while
+the domains still see their own surface through the lapse rows. The geometry imports are
+then unused.
+
 The surface where `globe_ice` has no surface of its own is `z_bed + H` where grounded,
 and the floating surface `z_sl + (1 − ρ_i/ρ_sw) H` elsewhere.
 

@@ -19,6 +19,9 @@ program test_climate_paleoemu
     !     directly with the same filter start;
     !   * output: the default writer's stream 2D holds dto_lev on lon, lat and the axis level (the global part)
     !     and to_ann, dto_ann on xc, yc and the axis depth (the port), to their table precision;
+    !   * ice_source = "history": the ice of a history file (two records, linear in time between them) against
+    !     the emulator file's own reference, whatever geometry and reference the core puts: as paleoemu
+    !     directly with that ice and no paleoemu_set_reference;
     !   * restart round trip: write, a new instance at the reference, read, PASS_RESTART, continue: bitwise;
     !   * the port copies its imports exactly, with their validity;
     !   * the port with a present-day ocean (to_ref, so_ref: groups read from a file on its grid) declares
@@ -51,7 +54,7 @@ program test_climate_paleoemu
 
     character(len=*), parameter :: DIR = "tmp/test_climate_paleoemu/", PAR = DIR//"par.nml", REF = DIR//"ref.nc", &
                                    RST = DIR//"rst", MAPS = "maps", GRID = "GLOBAL-0.5DEG", &
-                                   BIAS = DIR//"bias.nc", OCN = DIR//"ocean.nc"
+                                   BIAS = DIR//"bias.nc", OCN = DIR//"ocean.nc", HIST = DIR//"history.nc"
     real(dp), parameter :: ZOCN(5) = [-2.0_dp, -100.0_dp, -500.0_dp, -1000.0_dp, -2000.0_dp]   ! as files give z
     real(dp), parameter :: DTT = 1000.0_dp, SEC_YEAR = 365.0_dp*86400.0_dp
     integer :: nfail = 0
@@ -63,8 +66,8 @@ program test_climate_paleoemu
     type(paleoemu_class) :: emu
     type(paleoemu_target_class) :: tgt
     type(insol_class)     :: ois
-    type(climate_slot_t)  :: glob3, glob4, glob5, glob6
-    type(census_t)        :: census3, census4, census5, census6
+    type(climate_slot_t)  :: glob3, glob4, glob5, glob6, glob7
+    type(census_t)        :: census3, census4, census5, census6, census7
     integer,  allocatable :: bin(:,:)
     real(dp), allocatable :: Hr(:,:), zbr(:,:), zsr(:,:), lon(:,:), lat(:,:), tas_ref(:,:,:), pr_ref(:,:,:), zs_ref(:,:)
     real(dp) :: t
@@ -179,6 +182,9 @@ program test_climate_paleoemu
     call compare_ocean(glob4, "scale_dto 1.5, dto_nsd 1", 1.5_dp, 1.0_dp)
     call climate_end(glob4)
 
+    ! ---- ice_source = history: the training ice, the emulator's own reference ---------------------------
+    call history_test()
+
     ! ---- present day: a cold start at 0 ka ------------------------------------------------------------
     ctx%instance = "clim_glob"
     call climate_create(glob5, ctx, census5)
@@ -266,6 +272,47 @@ contains
         call paleoemu_update(emu, 0.0_dp, co2_0, Hr, zbr, zsr)
     end subroutine drive_pd
 
+    subroutine history_test()
+        ! A history of two records (22 and 20 ka: the reference ice plus 1000 and 500 m over North America,
+        ! the surface z_bed + H) and an instance with ice_source = history, driven at 21 ka with another
+        ! ice and reference from the core: its exports are those of the emulator with the history's ice at
+        ! 21 ka (the mean of the records) against the file's reference ice.
+        real(dp), allocatable :: H3(:,:,:), zb3(:,:,:), zs3(:,:,:), Hh(:,:), zsh(:,:)
+        type(orbit_pars_class) :: orb
+        real(dp), parameter :: TH = -21000.0_dp
+        integer :: k
+
+        allocate(H3(size(Hr, 1), size(Hr, 2), 2), zb3(size(Hr, 1), size(Hr, 2), 2), zs3(size(Hr, 1), size(Hr, 2), 2))
+        do k = 1, 2
+            H3(:, :, k) = Hr
+            where (emu%ice_region == 1) H3(:, :, k) = Hr + 1000.0_dp/k
+            zb3(:, :, k) = zbr
+            zs3(:, :, k) = zbr + H3(:, :, k)
+        end do
+        call nc_create(HIST)
+        call nc_write_dim(HIST, "lon", x=emu%ice_lon)
+        call nc_write_dim(HIST, "lat", x=emu%ice_lat)
+        call nc_write_dim(HIST, "time", x=[-22000.0_dp, -20000.0_dp])
+        call nc_write(HIST, "ice_thickness", H3, dim1="lon", dim2="lat", dim3="time")
+        call nc_write(HIST, "bedrock_elevation", zb3, dim1="lon", dim2="lat", dim3="time")
+        call nc_write(HIST, "surface_elevation", zs3, dim1="lon", dim2="lat", dim3="time")
+
+        ctx%instance = "clim_hist"
+        call climate_create(glob7, ctx, census7)
+        call climate_init(glob7, ctx)
+        call put_geometry(glob7, 0.5_dp*Hr, zbr, zsr, ref=.true., t1=TH)       ! a reference the history ignores
+        call drive(glob7, 2, TH, PASS_BOUNDARY, direct=.false.)                 ! the core's ice: drive's, ignored
+        Hh = 0.5_dp*(H3(:, :, 1) + H3(:, :, 2))
+        zsh = zbr + Hh
+        orb = orbit_pars_at(ois, TH)
+        call paleoemu_init(emu, trim(efile))                                    ! the file's reference ice
+        call paleoemu_update(emu, TH, 280.0_dp - 20.0_dp*(4 - 2), Hh, zbr, zsh, orbit=[orb%ecc, orb%obl, orb%per])
+        call paleoemu_downscale(tgt, emu)
+        call compare(glob7, "ice_source history")
+        call climate_end(glob7)
+        ctx%instance = "clim_glob"
+    end subroutine history_test
+
     subroutine bias_write()
         ! A constant 2 K bias on the CESM grid with dV_ref 50 m SLE.
         real(dp), allocatable :: b(:,:,:)
@@ -286,6 +333,9 @@ contains
                        "&clim_scl", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' scale_dtas = 1.5', ' bias = "'//BIAS//'"', ' bias_scale = 0.5', &
                        ' beta_adj = 0.05', ' scale_dto = 1.5', ' dto_nsd = 1.0', "/", &
+                       "&clim_hist", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
+                       ' reference = "'//REF//'"', ' beta_adj = 0.0', ' ice_source = "history"', &
+                       ' ice_history = "'//HIST//'"', "/", &
                        "&clim_eq", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' filter_start = "equilibrium"', "/", &
                        "&clim_port_ocn", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', "/", &
