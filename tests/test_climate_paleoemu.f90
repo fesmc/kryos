@@ -24,6 +24,8 @@ program test_climate_paleoemu
     !     directly with that ice and no paleoemu_set_reference;
     !   * restart round trip: write, a new instance at the reference, read, PASS_RESTART, continue: bitwise;
     !   * the port copies its imports exactly, with their validity;
+    !   * the port with lapse_frac = 0.25 and z_target (a const field group, 500 m): tas - 0.75 lapse (z_target
+    !     - z_srf_clim), pr exp(-beta_p 0.75 lapse (z_target - z_srf_clim)), lapse 0.25 lapse, the rest copied;
     !   * the port with a present-day ocean (to_ref, so_ref: groups read from a file on its grid) declares
     !     dto_lev on the global part's axis `level` (from ctx%axes, as domain_create passes it) and exports
     !     set A on the file's depths: to_ann = to_ref + W dto_lev (W linear in depth, constant beyond the
@@ -338,6 +340,8 @@ contains
                        ' ice_history = "'//HIST//'"', "/", &
                        "&clim_eq", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' filter_start = "equilibrium"', "/", &
+                       "&clim_port_anc", ' backend = "paleoemu"', ' lapse_frac = 0.25', ' z_target = "test_zt"', "/", &
+                       "&test_zt", ' mode = "const"', ' value = 500.0', ' units = "m" "m"', "/", &
                        "&clim_port_ocn", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', "/", &
                        "&clim_port_bas", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', &
                        ' dto_basins = "tb"', "/", &
@@ -562,8 +566,52 @@ contains
         call check(all(b3 == 2.0_dp*a3), "port: pr copied")
         call check(.not. port%c%opt%ocn_lev .and. .not. port%c%caps%has_ocn .and. port%c%hi_dto_lev == 0, &
                    "port without to_ref, so_ref: no ocean")
+        call port_anchor_test(pc)
         call port_ocean_test(pc)
     end subroutine port_test
+
+    subroutine port_anchor_test(pc0)
+        ! lapse_frac 0.25 and z_target 500 m: the rows' lapse (z_srf - z_srf_clim) becomes the anchored
+        ! lapse (z_target + 0.25 (z_srf - z_target) - z_srf_clim).
+        type(init_ctx_t), intent(in) :: pc0
+        type(init_ctx_t)     :: pc
+        type(census_t)       :: cs
+        type(climate_slot_t) :: pa
+        real(dp) :: a3(10, 8, 12), lp(10, 8, 12), zc(10, 8), bp(10, 8), b3(10, 8, 12), e3(10, 8, 12), t0, t1
+        integer  :: i, m
+
+        pc = pc0
+        pc%instance = "clim_port_anc"
+        pc%grid%name = pc%grid_name                     ! z_target is declared on the instance grid (datasrc checks)
+        call climate_create(pa, pc, cs)
+        call climate_init(pa, pc)
+        a3 = reshape([(250.0_dp + 0.01_dp*i, i = 1, size(a3))], shape(a3))
+        lp = 6.5e-3_dp
+        zc = reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))
+        bp = 0.1_dp
+        call fields_put(pa%c%imports, pa%c%hi_tas, a3, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_pr, 2.0_dp*a3, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_lapse, lp, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_z_srf_clim, zc, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_beta_p, bp, t1=5.0_dp, t0=4.0_dp)
+        call climate_update(pa, st(4.0_dp, 5.0_dp))
+        call fields_get(pa%c%exports, pa%c%h_tas, b3, t0=t0, t1=t1)
+        do m = 1, 12
+            e3(:, :, m) = a3(:, :, m) - 0.75_dp*lp(:, :, m)*(500.0_dp - zc)
+        end do
+        call check(maxval(abs(b3 - e3)) < 1.0e-12_dp .and. t0 == 4.0_dp .and. t1 == 5.0_dp, &
+                   "port lapse_frac 0.25: tas - 0.75 lapse (z_target - z_srf_clim), with its validity")
+        call fields_get(pa%c%exports, pa%c%h_pr, b3)
+        do m = 1, 12
+            e3(:, :, m) = 2.0_dp*a3(:, :, m)*exp(-bp*0.75_dp*lp(:, :, m)*(500.0_dp - zc))
+        end do
+        call check(maxval(abs(b3 - e3)) < 1.0e-10_dp, "  pr exp(-beta_p 0.75 lapse (z_target - z_srf_clim))")
+        call fields_get(pa%c%exports, pa%c%h_lapse, b3)
+        call check(all(b3 == 0.25_dp*lp), "  lapse 0.25 lapse")
+        call fields_get(pa%c%exports, pa%c%h_z_srf_clim, zc(:, :))
+        call check(all(zc == reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))), "  z_srf_clim copied")
+        call climate_end(pa)
+    end subroutine port_anchor_test
 
     subroutine port_ocean_test(pc0)
         ! The port with the present-day ocean of a file on its grid (to [degC], so; 5 depths, z negative).

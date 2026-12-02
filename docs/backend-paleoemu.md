@@ -192,6 +192,19 @@ then take `tas` and `pr` to the surface's elevation:
 - `tas − lapse · (z_srf − z_srf_clim)`;
 - `pr · exp(−beta_p · lapse · (z_srf − z_srf_clim))`.
 
+**Anchored lapse correction (`lapse_frac`, `z_target`).** With `lapse_frac` = λ < 1 the port
+anchors the lapse correction to a target surface, `z_target` (a field group on the port's
+grid, read at each update as the data ice reads its fields, e.g. the CLIMBER-2 surface of
+`IceHistory-Willeit2019_topo`). It exports `tas − (1 − λ) lapse (z_target − z_srf_clim)`,
+`pr · exp(−beta_p (1 − λ) lapse (z_target − z_srf_clim))` and `λ lapse`, so that the rows
+above apply the correction to
+
+    z_lapse = z_target + λ (z_srf − z_target).
+
+λ = 0 takes the temperature to the target's surface whatever the ice: the SMB pulls the ice
+towards the target's footprint and the height-mass-balance feedback is off. λ = 1 (the
+default) is the host's own surface. Mass is conserved at any λ (no relaxation term).
+
 ## The ocean
 
 The emulator predicts the annual ocean potential temperature change `dto` against
