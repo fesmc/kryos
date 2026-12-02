@@ -120,7 +120,6 @@
 &geo_nor
     backend     = "vilma2"
     grid        = "NH-32KM"   ! the ice grid
-    dt          = 100.0       ! the cadence of geo_glob (a different value stops)
     phase       = 0.0
     clock       = "model"
     out_2D      = "out_2D"

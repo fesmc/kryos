@@ -72,7 +72,6 @@ function main(args)
 &$nm
     backend     = "vilma2"
     grid        = "$grid"   ! the ice grid (port on the ice grid, phase4-plan D16)
-    dt          = 10.0        ! the cadence of geo_glob (a different value stops)
     phase       = 0.0
     clock       = "model"
     out_2D      = "out_2D"    ! the port's exports on the ice grid
