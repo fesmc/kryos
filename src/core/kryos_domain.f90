@@ -51,7 +51,7 @@ module kryos_domain
     use htopo,           only: htopo_class, htopo_init, htopo_update, htopo_write_init, htopo_write_step, &
                                htopo_prec_t, htopo_write_prec_t
     use phys_constants,  only: phys_const_class
-    use kryos_component, only: component_t, grid_ref_t, init_ctx_t, step_time_t, census_t, axis_t, &
+    use kryos_component, only: component_t, grid_ref_t, init_ctx_t, step_time_t, census_t, axis_t, axes_append, &
                                step_time_of, axis_find, kryos_mask, component_prepare_call, NAME_LEN, PATH_LEN, &
                                PASS_BOUNDARY, PASS_FINAL
     use kryos_config,    only: config_t, config_read, config_validate, config_validate_instance, config_cadence
@@ -128,6 +128,7 @@ module kryos_domain
         character(len=NAME_LEN) :: name = ""            ! its par-file group, e.g. "Greenland" (= the FesmData domain)
         character(len=NAME_LEN) :: grid_hub = ""
         character(len=NAME_LEN) :: topo = "", regions = "", basins = "", out_2D = "none"   ! hub groups and schedule
+        integer                 :: priority = 0         ! > 0: owns the global cells it shares with a domain of lower priority
         character(len=NAME_LEN) :: inst(NCOMP) = ""     ! instance (group) name per component; "" = absent
         character(len=NAME_LEN) :: backend(NCOMP) = ""  ! its backend, from its group
         character(len=NAME_LEN) :: grid(NCOMP) = ""     ! resolved native grid; "" for an absent component
@@ -197,6 +198,12 @@ contains
         call config_read(cfg, name, "regions",  dom%regions,  "domain")
         call config_read(cfg, name, "basins",   dom%basins,   "domain")
         call config_read(cfg, name, "out_2D",   dom%out_2D,   "domain")
+        call config_read(cfg, name, "priority", dom%priority, "domain")
+        if (dom%priority < 0) then
+            call fesm_error(proc, "domain &"//trim(name)//": priority must be >= 0 (0: none)", &
+                            "par file "//trim(cfg%par_file), stat)
+            return
+        end if
         do k = 1, NCOMP
             call config_read(cfg, name, trim(COMP_NAME(k)), dom%inst(k), "domain")
         end do
@@ -403,7 +410,7 @@ contains
             end if
             if (allocated(c%axes)) then
                 do i = 1, size(c%axes)
-                    if (axis_find(axes, c%axes(i)%name) == 0) axes = [axes, c%axes(i)]
+                    if (axis_find(axes, c%axes(i)%name) == 0) call axes_append(axes, c%axes(i))
                 end do
             end if
             call instance_describe(dom, k, clk)

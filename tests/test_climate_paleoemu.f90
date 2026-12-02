@@ -9,7 +9,8 @@ program test_climate_paleoemu
     !     elements of the imports (the forcing's: insol's tables at the evaluation time), to the round-off
     !     of the binning;
     !   * without the orbit imports, the emulator's own orbit table;
-    !   * keys scale_dtas, bias, bias_scale, beta_adj: as paleoemu_downscale with scale, bias_scale, beta and the
+    !   * keys scale_dtas, bias, bias_scale, alpha_ins, beta_adj: as paleoemu_downscale with scale, bias_scale,
+    !     alpha_ins, beta and the
     !     bias of paleoemu_bias_init (a constant 2 K, dV_ref 50 m SLE: the grown ice gives a weight > 0);
     !   * the ocean dto_lev: 0 at PASS_INIT; then scale_dto dto + dto_nsd dto_sd filled by ocean_fill
     !     (the ocean cells unchanged) and interpolated per level (paleoemu_target_bilinear), on the axis `level`;
@@ -19,8 +20,13 @@ program test_climate_paleoemu
     !     directly with the same filter start;
     !   * output: the default writer's stream 2D holds dto_lev on lon, lat and the axis level (the global part)
     !     and to_ann, dto_ann on xc, yc and the axis depth (the port), to their table precision;
+    !   * ice_source = "history": the ice of a history file (two records, linear in time between them) against
+    !     the emulator file's own reference, whatever geometry and reference the core puts: as paleoemu
+    !     directly with that ice and no paleoemu_set_reference;
     !   * restart round trip: write, a new instance at the reference, read, PASS_RESTART, continue: bitwise;
     !   * the port copies its imports exactly, with their validity;
+    !   * the port with lapse_frac = 0.25 and z_target (a const field group, 500 m): tas - 0.75 lapse (z_target
+    !     - z_srf_clim), pr exp(-beta_p 0.75 lapse (z_target - z_srf_clim)), lapse 0.25 lapse, the rest copied;
     !   * the port with a present-day ocean (to_ref, so_ref: groups read from a file on its grid) declares
     !     dto_lev on the global part's axis `level` (from ctx%axes, as domain_create passes it) and exports
     !     set A on the file's depths: to_ann = to_ref + W dto_lev (W linear in depth, constant beyond the
@@ -51,7 +57,7 @@ program test_climate_paleoemu
 
     character(len=*), parameter :: DIR = "tmp/test_climate_paleoemu/", PAR = DIR//"par.nml", REF = DIR//"ref.nc", &
                                    RST = DIR//"rst", MAPS = "maps", GRID = "GLOBAL-0.5DEG", &
-                                   BIAS = DIR//"bias.nc", OCN = DIR//"ocean.nc"
+                                   BIAS = DIR//"bias.nc", OCN = DIR//"ocean.nc", HIST = DIR//"history.nc"
     real(dp), parameter :: ZOCN(5) = [-2.0_dp, -100.0_dp, -500.0_dp, -1000.0_dp, -2000.0_dp]   ! as files give z
     real(dp), parameter :: DTT = 1000.0_dp, SEC_YEAR = 365.0_dp*86400.0_dp
     integer :: nfail = 0
@@ -63,8 +69,8 @@ program test_climate_paleoemu
     type(paleoemu_class) :: emu
     type(paleoemu_target_class) :: tgt
     type(insol_class)     :: ois
-    type(climate_slot_t)  :: glob3, glob4, glob5, glob6
-    type(census_t)        :: census3, census4, census5, census6
+    type(climate_slot_t)  :: glob3, glob4, glob5, glob6, glob7
+    type(census_t)        :: census3, census4, census5, census6, census7
     integer,  allocatable :: bin(:,:)
     real(dp), allocatable :: Hr(:,:), zbr(:,:), zsr(:,:), lon(:,:), lat(:,:), tas_ref(:,:,:), pr_ref(:,:,:), zs_ref(:,:)
     real(dp) :: t
@@ -175,9 +181,12 @@ program test_climate_paleoemu
     call paleoemu_bias_init(emu, BIAS)
     call drive(glob4, 2, -21000.0_dp, PASS_BOUNDARY, adjust=.true.)
     call check(paleoemu_bias_weight(emu) > 0.0_dp, "the bias weight of the grown ice is positive")
-    call compare(glob4, "scale_dtas 1.5, bias x 0.5, beta_adj 0.05")
+    call compare(glob4, "scale_dtas 1.5, bias x 0.5, beta_adj 0.05, alpha_ins 0.04")
     call compare_ocean(glob4, "scale_dto 1.5, dto_nsd 1", 1.5_dp, 1.0_dp)
     call climate_end(glob4)
+
+    ! ---- ice_source = history: the training ice, the emulator's own reference ---------------------------
+    call history_test()
 
     ! ---- present day: a cold start at 0 ka ------------------------------------------------------------
     ctx%instance = "clim_glob"
@@ -266,6 +275,47 @@ contains
         call paleoemu_update(emu, 0.0_dp, co2_0, Hr, zbr, zsr)
     end subroutine drive_pd
 
+    subroutine history_test()
+        ! A history of two records (22 and 20 ka: the reference ice plus 1000 and 500 m over North America,
+        ! the surface z_bed + H) and an instance with ice_source = history, driven at 21 ka with another
+        ! ice and reference from the core: its exports are those of the emulator with the history's ice at
+        ! 21 ka (the mean of the records) against the file's reference ice.
+        real(dp), allocatable :: H3(:,:,:), zb3(:,:,:), zs3(:,:,:), Hh(:,:), zsh(:,:)
+        type(orbit_pars_class) :: orb
+        real(dp), parameter :: TH = -21000.0_dp
+        integer :: k
+
+        allocate(H3(size(Hr, 1), size(Hr, 2), 2), zb3(size(Hr, 1), size(Hr, 2), 2), zs3(size(Hr, 1), size(Hr, 2), 2))
+        do k = 1, 2
+            H3(:, :, k) = Hr
+            where (emu%ice_region == 1) H3(:, :, k) = Hr + 1000.0_dp/k
+            zb3(:, :, k) = zbr
+            zs3(:, :, k) = zbr + H3(:, :, k)
+        end do
+        call nc_create(HIST)
+        call nc_write_dim(HIST, "lon", x=emu%ice_lon)
+        call nc_write_dim(HIST, "lat", x=emu%ice_lat)
+        call nc_write_dim(HIST, "time", x=[-22000.0_dp, -20000.0_dp])
+        call nc_write(HIST, "ice_thickness", H3, dim1="lon", dim2="lat", dim3="time")
+        call nc_write(HIST, "bedrock_elevation", zb3, dim1="lon", dim2="lat", dim3="time")
+        call nc_write(HIST, "surface_elevation", zs3, dim1="lon", dim2="lat", dim3="time")
+
+        ctx%instance = "clim_hist"
+        call climate_create(glob7, ctx, census7)
+        call climate_init(glob7, ctx)
+        call put_geometry(glob7, 0.5_dp*Hr, zbr, zsr, ref=.true., t1=TH)       ! a reference the history ignores
+        call drive(glob7, 2, TH, PASS_BOUNDARY, direct=.false.)                 ! the core's ice: drive's, ignored
+        Hh = 0.5_dp*(H3(:, :, 1) + H3(:, :, 2))
+        zsh = zbr + Hh
+        orb = orbit_pars_at(ois, TH)
+        call paleoemu_init(emu, trim(efile))                                    ! the file's reference ice
+        call paleoemu_update(emu, TH, 280.0_dp - 20.0_dp*(4 - 2), Hh, zbr, zsh, orbit=[orb%ecc, orb%obl, orb%per])
+        call paleoemu_downscale(tgt, emu)
+        call compare(glob7, "ice_source history")
+        call climate_end(glob7)
+        ctx%instance = "clim_glob"
+    end subroutine history_test
+
     subroutine bias_write()
         ! A constant 2 K bias on the CESM grid with dV_ref 50 m SLE.
         real(dp), allocatable :: b(:,:,:)
@@ -285,9 +335,15 @@ contains
                        ' reference = "'//REF//'"', ' beta_adj = 0.0', "/", &
                        "&clim_scl", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' scale_dtas = 1.5', ' bias = "'//BIAS//'"', ' bias_scale = 0.5', &
-                       ' beta_adj = 0.05', ' scale_dto = 1.5', ' dto_nsd = 1.0', "/", &
+                       ' beta_adj = 0.05', ' scale_dto = 1.5', ' dto_nsd = 1.0', ' alpha_ins = 0.04', "/", &
+                       "&clim_hist", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
+                       ' reference = "'//REF//'"', ' beta_adj = 0.0', ' ice_source = "history"', &
+                       ' ice_history = "'//HIST//'"', "/", &
                        "&clim_eq", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' filter_start = "equilibrium"', "/", &
+                       "&clim_port_anc", ' backend = "paleoemu"', ' lapse_frac = 0.25', ' z_target = "test_zt"', &
+                       ' lapse_release = 10.0', "/", &
+                       "&test_zt", ' mode = "const"', ' value = 500.0', ' units = "m" "m"', "/", &
                        "&clim_port_ocn", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', "/", &
                        "&clim_port_bas", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', &
                        ' dto_basins = "tb"', "/", &
@@ -390,7 +446,7 @@ contains
             adj_ = .false.
             if (present(adjust)) adj_ = adjust
             if (adj_) then
-                call paleoemu_downscale(tgt, emu, scale=[1.5_dp, 1.0_dp], bias_scale=0.5_dp, beta=0.05_dp)
+                call paleoemu_downscale(tgt, emu, scale=[1.5_dp, 1.0_dp], bias_scale=0.5_dp, beta=0.05_dp, alpha_ins=0.04_dp)
             else
                 call paleoemu_downscale(tgt, emu)
             end if
@@ -512,8 +568,65 @@ contains
         call check(all(b3 == 2.0_dp*a3), "port: pr copied")
         call check(.not. port%c%opt%ocn_lev .and. .not. port%c%caps%has_ocn .and. port%c%hi_dto_lev == 0, &
                    "port without to_ref, so_ref: no ocean")
+        call port_anchor_test(pc)
         call port_ocean_test(pc)
     end subroutine port_test
+
+    subroutine port_anchor_test(pc0)
+        ! lapse_frac 0.25 and z_target 500 m: the rows' lapse (z_srf - z_srf_clim) becomes the anchored
+        ! lapse (z_target + 0.25 (z_srf - z_target) - z_srf_clim).
+        type(init_ctx_t), intent(in) :: pc0
+        type(init_ctx_t)     :: pc
+        type(census_t)       :: cs
+        type(climate_slot_t) :: pa
+        real(dp) :: a3(10, 8, 12), lp(10, 8, 12), zc(10, 8), bp(10, 8), b3(10, 8, 12), e3(10, 8, 12), t0, t1
+        integer  :: i, m
+
+        pc = pc0
+        pc%instance = "clim_port_anc"
+        pc%grid%name = pc%grid_name                     ! z_target is declared on the instance grid (datasrc checks)
+        call climate_create(pa, pc, cs)
+        call climate_init(pa, pc)
+        a3 = reshape([(250.0_dp + 0.01_dp*i, i = 1, size(a3))], shape(a3))
+        lp = 6.5e-3_dp
+        zc = reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))
+        bp = 0.1_dp
+        call fields_put(pa%c%imports, pa%c%hi_tas, a3, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_pr, 2.0_dp*a3, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_lapse, lp, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_z_srf_clim, zc, t1=5.0_dp, t0=4.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_beta_p, bp, t1=5.0_dp, t0=4.0_dp)
+        call climate_update(pa, st(4.0_dp, 5.0_dp))
+        call fields_get(pa%c%exports, pa%c%h_tas, b3, t0=t0, t1=t1)
+        do m = 1, 12
+            e3(:, :, m) = a3(:, :, m) - 0.75_dp*lp(:, :, m)*(500.0_dp - zc)
+        end do
+        call check(maxval(abs(b3 - e3)) < 1.0e-12_dp .and. t0 == 4.0_dp .and. t1 == 5.0_dp, &
+                   "port lapse_frac 0.25: tas - 0.75 lapse (z_target - z_srf_clim), with its validity")
+        call fields_get(pa%c%exports, pa%c%h_pr, b3)
+        do m = 1, 12
+            e3(:, :, m) = 2.0_dp*a3(:, :, m)*exp(-bp*0.75_dp*lp(:, :, m)*(500.0_dp - zc))
+        end do
+        call check(maxval(abs(b3 - e3)) < 1.0e-10_dp, "  pr exp(-beta_p 0.75 lapse (z_target - z_srf_clim))")
+        call fields_get(pa%c%exports, pa%c%h_lapse, b3)
+        call check(all(b3 == 0.25_dp*lp), "  lapse 0.25 lapse")
+        call fields_get(pa%c%exports, pa%c%h_z_srf_clim, zc(:, :))
+        call check(all(zc == reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))), "  z_srf_clim copied")
+        ! from lapse_release = 10 yr on, lambda = 1: tas, pr and lapse pass unchanged
+        zc = reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))
+        call fields_put(pa%c%imports, pa%c%hi_tas, a3, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_pr, 2.0_dp*a3, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_lapse, lp, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_z_srf_clim, zc, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_beta_p, bp, t1=10.0_dp, t0=9.0_dp)
+        call climate_update(pa, st(9.0_dp, 10.0_dp))
+        call fields_get(pa%c%exports, pa%c%h_tas, b3)
+        call fields_get(pa%c%exports, pa%c%h_pr, e3)
+        call check(all(b3 == a3) .and. all(e3 == 2.0_dp*a3), "port lapse_release 10 yr: at t = 10 tas, pr unanchored")
+        call fields_get(pa%c%exports, pa%c%h_lapse, b3)
+        call check(all(b3 == lp), "  lapse unscaled")
+        call climate_end(pa)
+    end subroutine port_anchor_test
 
     subroutine port_ocean_test(pc0)
         ! The port with the present-day ocean of a file on its grid (to [degC], so; 5 depths, z negative).

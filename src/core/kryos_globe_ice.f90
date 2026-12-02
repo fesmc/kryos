@@ -490,9 +490,9 @@ contains
     subroutine finalize_owners(gi, cpl)
         ! Owner weights of the domains that have a priority (once, before the
         ! first reference): in the order of descending priority (ties by ice
-        ! grid name), a domain's owner is 1 on its grid minus the part already
-        ! owned by each domain of higher priority that shares a global cell with
-        ! it (coupler_owner_reduce, which needs the ice-to-ice map: pairs that
+        ! grid name), a domain's owner is 1 on its grid and 0 in each cell that a
+        ! domain of higher priority sharing a global cell with it covers at all
+        ! (coupler_owner_reduce, which needs the ice-to-ice map: pairs that
         ! share no cell are skipped). The coverage and footprint fractions are
         ! then the owned ones.
         type(globe_ice_t),   intent(inout) :: gi

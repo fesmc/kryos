@@ -70,6 +70,16 @@ takes the area-weighted mean of the instance cells whose centres it holds.
 | `coef_co2` | the forcing (`[forcing] coefs = "co2"`), through the globe's own rows `forcing -> climate_g` (lag 0) | every update |
 | `orbit_ecc`, `orbit_obl`, `orbit_per` (optional) | the forcing (`[forcing] orbit = "orbit"`), the same rows | every update |
 
+**The emulator's ice (`ice_source`).** By default (`"gather"`) the emulator steps on the
+geometry above: the domains' ice merged into the background, against the spliced present
+day. With `ice_source = "history"` it steps on its training ice instead, the SICOPOLIS file
+of Willeit et al. (2019) given by `ice_history` (PaleoEmu's `paleoemu_ice_history`, linear
+in time between its 1-kyr states), against the emulator file's own reference ice (CESM-3Ma
+at 0 ka, with its 3.2 m SLE Scandinavian cap). The climate is then CESM-3Ma's own along its
+trajectory, whatever the domains' ice: the emulator never leaves its training states, while
+the domains still see their own surface through the lapse rows. The geometry imports are
+then unused.
+
 The surface where `globe_ice` has no surface of its own is `z_bed + H` where grounded,
 and the floating surface `z_sl + (1 − ρ_i/ρ_sw) H` elsewhere.
 
@@ -99,7 +109,13 @@ and the floating surface `z_sl + (1 − ρ_i/ρ_sw) H` elsewhere.
   their spread), e.g. `bias_pmip34pc_mean.nc` (7 PMIP3, 4 PMIP4 and CESM2-PaleoCalibr;
   CNRM-CM5 has no ice surface). The paleo par files use none: with Greenland out of the
   emulator's inputs, its LGM is close to CESM-3Ma's own.
-- `beta_adj` (default 0.05, 5 %/K) carries both into the precipitation, exp(beta_adj ΔT).
+- `alpha_ins` (default 0, K per W m⁻²) adds `alpha_ins` times ΔQ, the monthly mean TOA
+  insolation of the orbit minus that of 0 ka at each cell's latitude (PaleoEmu's
+  `paleoemu_insolation`, Berger 1978): an orbital response on top of the emulator's. Unlike
+  `bias` it does not vanish at interglacials, and unlike `scale_dtas` it does not deepen the
+  glacial cold, so it can warm the LIG summers, which CESM-3Ma simulates ~2 K cooler than
+  PMIP4 at 40-90°N (its 5× orbital acceleration may damp the response).
+- `beta_adj` (default 0.05, 5 %/K) carries them into the precipitation, exp(beta_adj ΔT).
 
 **Filter start.** The emulator also sees CO2 and the regional ice volumes through
 exponential filters (3 and 10 kyr), its memory; they advance over the elapsed time.
@@ -181,6 +197,22 @@ then take `tas` and `pr` to the surface's elevation:
 
 - `tas − lapse · (z_srf − z_srf_clim)`;
 - `pr · exp(−beta_p · lapse · (z_srf − z_srf_clim))`.
+
+**Anchored lapse correction (`lapse_frac`, `z_target`).** With `lapse_frac` = λ < 1 the port
+anchors the lapse correction to a target surface, `z_target` (a field group on the port's
+grid, read at each update as the data ice reads its fields, e.g. the CLIMBER-2 surface of
+`IceHistory-Willeit2019_topo`). It exports `tas − (1 − λ) lapse (z_target − z_srf_clim)`,
+`pr · exp(−beta_p (1 − λ) lapse (z_target − z_srf_clim))` and `λ lapse`, so that the rows
+above apply the correction to
+
+    z_lapse = z_target + λ (z_srf − z_target).
+
+λ = 0 takes the temperature to the target's surface whatever the ice: the SMB pulls the ice
+towards the target's footprint and the height-mass-balance feedback is off. λ = 1 (the
+default) is the host's own surface. Mass is conserved at any λ (no relaxation term).
+`lapse_release` (model time [yr], default never) sets λ = 1 from that time on: the
+anchoring is released, e.g. after 6 ka, where the CLIMBER-2 history keeps spurious ice
+(Fennoscandia and the Canadian Arctic Archipelago at 0 ka).
 
 ## The ocean
 

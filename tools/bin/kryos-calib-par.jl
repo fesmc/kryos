@@ -13,37 +13,7 @@
 #       CASE lgmrecon: t 0 -> 20e3, the lgm forcing as above, cold start from the PaleoMIST record nearest 21 ka over the whole domain
 #                 (experiment recon_<sfx> as in par/kryos_NH-ANT_vilma2.nml at -80 ka: no bed filter, no smoothing, no floating-ice cut).
 #       North: its terms are the file's (lgm + ocean), the ICE-6G start of the base is removed (pd, lgm).
-function groups(lines)
-    out = Tuple{String,Int,Int}[]
-    i = 1
-    while i <= length(lines)
-        m = match(r"^&(\w+)", lines[i])
-        if m !== nothing
-            j = i
-            while !startswith(strip(lines[j]), "/"); j += 1; end
-            push!(out, (String(m.captures[1]), i, j)); i = j
-        end
-        i += 1
-    end
-    out
-end
-grp(L, name) = first(filter(x -> x[1] == name, groups(L)))
-hasgrp(L, name) = any(x -> x[1] == name, groups(L))
-setgroup(L, name, after, body) = hasgrp(L, name) ?       # replaces group `name` by `body`, or inserts it after group `after`
-    (g = grp(L, name); vcat(L[1:g[2]-1], body, L[g[3]+1:end])) : insert_after(L, after, body)
-insert_after(L, name, body) = (g = grp(L, name); vcat(L[1:g[3]], [""], body, L[g[3]+1:end]))
-function setkey(L, name, key, val; note="", add="")      # keeps the comment, or sets one (note), or appends to it (add)
-    g = grp(L, name); L = copy(L)
-    for i in g[2]:g[3]
-        m = match(Regex("^(\\s*" * key * "\\s*=\\s*)([^!]*?)(\\s*!.*)?\$"), L[i])
-        if m !== nothing
-            c = isempty(note) ? (m[3] === nothing ? "" : "   " * strip(m[3])) : "   ! " * note
-            isempty(add) || (c = (m[3] === nothing ? "   !" : "   " * strip(m[3])) * " " * add)
-            L[i] = m[1] * val * c; return L
-        end
-    end
-    error("no key $key in &$name")
-end
+include("parlib.jl")   # groups, grp, replace_group, insert_after, setkey, ...
 body(s) = split(s, "\n")
 
 const CF_ANT = "0.05"   # calib-cf round 2 (docs/dev/calib-cf.md)

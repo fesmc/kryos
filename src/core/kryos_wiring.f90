@@ -726,9 +726,24 @@ contains
         if (kd == 0) msg = "axis `"//trim(fd%zdim)//"` is not declared by "//trim(nd%name)
         if (ks == 0 .or. kd == 0) return
         if (.not. axes_equal(ns%axes(ks), nd%axes(kd))) then
-            msg = "axis `"//trim(fs%zdim)//"` differs between "//trim(ns%name)//" and "//trim(nd%name)
+            msg = "axis `"//trim(fs%zdim)//"` differs between "//trim(ns%name)//" and "//trim(nd%name)// &
+                  ": "//axis_txt(ns%axes(ks))//" vs "//axis_txt(nd%axes(kd))
         end if
     end function axis_problem
+
+    function axis_txt(ax) result(txt)
+        ! "name [units] n values first..last" of an axis, for the messages.
+        type(axis_t), intent(in) :: ax
+        character(len=:), allocatable :: txt
+        txt = trim(ax%name)//" ["//trim(ax%units)//"]"
+        if (.not. allocated(ax%v)) then
+            txt = txt//" no values"
+        else if (size(ax%v) == 0) then
+            txt = txt//" 0 values"
+        else
+            txt = txt//" "//to_str(size(ax%v))//" values "//to_str(ax%v(1))//".."//to_str(ax%v(size(ax%v)))
+        end if
+    end function axis_txt
 
     function check_shelf(w, nodes, stat) result(bad)
         ! Step 4, contracts-design section 2.5: exactly one ocean set.

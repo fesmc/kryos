@@ -289,6 +289,8 @@ contains
             if (gather) call gia_gather(run, init=.false.)
         end if
         if (geo_present(run%globe%geo)) call globe_update(run%globe, "geo", run%clk)
+        call timer_step(run%tmr, TT_GEO)                        ! the timing table: the global Earth (and the
+                                                                ! ice gather) with the domains' geo (step 3)
         if (forcing_present(run%globe%forcing)) then
             call gather_forcing(run)
             do d = 1, run%n_dom
@@ -296,6 +298,7 @@ contains
             end do
             call globe_update(run%globe, "forcing", run%clk)
         end if
+        call timer_step(run%tmr, TT_FORCING)
         ! a global climate (paleoemu): the merged ice of this gather, the coefficients of this step (lag 0)
         if (climate_present(run%globe%climate)) then
             if (cadence_due(run%globe%climate%c%cadence, run%clk)) then
@@ -304,7 +307,7 @@ contains
             end if
             call globe_update(run%globe, "climate", run%clk)
         end if
-        call timer_step(run%tmr, TT_FORCING)
+        call timer_step(run%tmr, TT_CLIMATE)                    ! the global climate with the domains' (step 4)
 
         ! 2. experiment hooks, every domain in order (yelmox step_relax, step_optimize)
         do d = 1, run%n_dom

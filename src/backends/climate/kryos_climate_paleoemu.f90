@@ -5,9 +5,14 @@ module kryos_climate_paleoemu
     !
     !   paleoemu_climate_t  the global part (scope global, one per run) on its own
     !                       lon-lat grid (key `grid`, the background grid of
-    !                       [globe_ice]): the ice geometry and its reference come
-    !                       from the core (globe_ice: the background with the
-    !                       domains merged in), CO2 from the forcing (coef_co2), the
+    !                       [globe_ice]): the ice geometry and its reference come,
+    !                       as key ice_source says, from the core ("gather",
+    !                       default: globe_ice, the background with the domains
+    !                       merged in) or from the emulator's training ice
+    !                       ("history": the SICOPOLIS file of key ice_history at
+    !                       the evaluation time, against the emulator file's own
+    !                       reference ice, so that the emulator stays on CESM-3Ma's
+    !                       trajectory whatever the domains' ice), CO2 from the forcing (coef_co2), the
     !                       orbit from the forcing (orbit_ecc, orbit_obl,
     !                       orbit_per: the run's orbit, also the surface's
     !                       insolation; without them the emulator's own table at
@@ -26,7 +31,9 @@ module kryos_climate_paleoemu
     !                       anomaly (a colder or warmer climate with its pattern),
     !                       the bias correction of the file `bias` (e.g. PMIP4's
     !                       LGM minus the emulator's) times bias_scale and the NH
-    !                       ice-volume weight; beta_adj carries them into the
+    !                       ice-volume weight; alpha_ins times the change of the
+    !                       monthly TOA insolation from 0 ka at each latitude (an
+    !                       orbital response added to the emulator's); beta_adj carries them into the
     !                       precipitation, exp(beta_adj dT). beta_p, the lapse
     !                       rows' precipitation per K of elevation cooling, stays 0
     !                       by default: the emulator's dlogpr already holds the
@@ -41,6 +48,19 @@ module kryos_climate_paleoemu
     !                       atmosphere remapped onto the domain's grid by the rows
     !                       climate_g -> climate, passed on; the lapse rows
     !                       climate -> surface take tas and pr to the ice surface.
+    !                       With lapse_frac = lambda < 1 the lapse correction is
+    !                       anchored to a target surface (key z_target, a field
+    !                       group, e.g. the CLIMBER-2 surface of CESM-3Ma): the
+    !                       port exports tas - (1 - lambda) lapse (z_target -
+    !                       z_srf_clim) and lambda lapse, so that the rows apply
+    !                       lapse (z_lapse - z_srf_clim) with z_lapse = z_target +
+    !                       lambda (z_srf - z_target): lambda = 0 the target's
+    !                       surface (no height-mass-balance feedback), 1 the
+    !                       host's own (the default). The precipitation takes the
+    !                       same anchoring through beta_p: pr exp(-beta_p (1 -
+    !                       lambda) lapse (z_target - z_srf_clim)).
+    !                       From the time lapse_release on (model time [yr];
+    !                       default never) lambda = 1: the anchoring released.
     !                       With a present-day ocean on its grid (keys to_ref,
     !                       so_ref: var_defs groups, read as the snapshots read
     !                       theirs, on the file's depth axis) it exports the
@@ -70,19 +90,21 @@ module kryos_climate_paleoemu
     use coordinates,     only: grid_class
     use coords,          only: grid_cdo_read_desc
     use fesm_log,        only: LOG_INFO, log_msg, fesm_error, to_str
-    use fesm_fields,     only: fields_get, fields_put
+    use fesm_fields,     only: fields_get, fields_put, field_state_t, fields_init, fields_add, fields_lock, &
+                               FIELD_INSTANT, FIELD_INTENSIVE
     use interp2D,        only: fill_poisson, fill_nearest
     use nml,             only: nml_read, nml_has_param
     use varslice,        only: varslice_class, varslice_init_nml, varslice_update, varslice_end
+    use fesm_datasrc,    only: datasrc_t, datasrc_init, datasrc_update, datasrc_get, datasrc_describe, datasrc_end
     use kryos_snap_nml,  only: group_file
     use regions,         only: regions_basin_ids, regions_select
     use ncio,            only: nc_read, nc_read_attr, nc_size, nc_create, nc_write_dim, nc_write
-    use kryos_component, only: init_ctx_t, step_time_t, constraints_t, axis_t, axis_find, NAME_LEN, PATH_LEN, &
+    use kryos_component, only: init_ctx_t, step_time_t, constraints_t, axis_t, axis_find, axes_append, NAME_LEN, PATH_LEN, &
                                PASS_INIT, PASS_BOUNDARY, PASS_RESTART, component_write_output
     use kryos_climate,   only: climate_t, climate_opt_t
     use paleoemu,        only: paleoemu_class, paleoemu_target_class, paleoemu_init, paleoemu_set_reference, &
                                paleoemu_update, paleoemu_end, paleoemu_target_init, paleoemu_downscale, paleoemu_bias_init, &
-                               paleoemu_target_bilinear, paleoemu_write_init, paleoemu_write_step
+                               paleoemu_target_bilinear, paleoemu_write_init, paleoemu_write_step, paleoemu_ice_history
 
     implicit none
 
@@ -91,6 +113,7 @@ module kryos_climate_paleoemu
     public :: ocean_fill
 
     integer,  parameter :: NMON = 12
+    character(len=*), parameter :: DATASRC_DEFAULTS = "input/datasrc_defaults.nml"
     real(dp), parameter :: MV = -9999.0_dp                 ! missing value of ocean_fill
 
     type, extends(climate_t) :: paleoemu_climate_t
@@ -101,9 +124,12 @@ module kryos_climate_paleoemu
         real(dp) :: scale_dtas = 1.0_dp                    ! the emulator's temperature anomaly times this
         character(len=PATH_LEN) :: bias = ""               ! the bias correction file ("" none)
         real(dp) :: bias_scale = 1.0_dp                    ! the bias correction times this (and the ice-volume weight)
+        real(dp) :: alpha_ins = 0.0_dp                     ! [K (W m-2)-1] the temperature per W m-2 of insolation change from 0 ka
         real(dp) :: scale_dto = 1.0_dp                     ! the ocean: scale_dto dto + dto_nsd dto_sd
         real(dp) :: dto_nsd   = 0.0_dp
         character(len=16) :: filter_start = "training"     ! the emulator's filters at a cold start: training, equilibrium
+        character(len=16) :: ice_source = "gather"         ! the emulator's ice: gather (the core's) or history (ice_history)
+        character(len=PATH_LEN) :: ice_history = ""        ! the training ice (PaleoEmu's SICOPOLIS file), ice_source = history
         real(dp) :: day_year = 365.0_dp                    ! days of the run's year (pr: mm d-1 -> kg m-2 yr-1)
         type(paleoemu_class)        :: emu
         type(paleoemu_target_class) :: tgt                 ! the instance grid with its reference climate
@@ -132,12 +158,18 @@ module kryos_climate_paleoemu
         integer, allocatable :: basin(:,:)                      ! [x, y] basin id, extended over the domain
         logical, allocatable :: sample(:,:)                     ! [x, y] sampled cells (with the fallback's)
         integer, allocatable :: nsample(:)                      ! [basin] sampled cells of each basin
+        real(dp) :: lapse_frac = 1.0_dp                         ! lambda: the lapse correction anchored to z_target by 1 - lambda
+        real(dp) :: lapse_release = huge(1.0_dp)                ! [yr] model time from which lambda = 1 (anchoring released)
+        logical  :: has_zt = .false.                            ! z_target bound (lapse_frac < 1)
+        type(datasrc_t)     :: ds                               ! z_target
+        type(field_state_t) :: zst
     contains
         procedure :: init          => port_init_
         procedure :: init_state    => port_init_state_
         procedure :: update        => port_update_
         procedure :: restart_write => port_restart_write_
         procedure :: restart_read  => port_restart_read_
+        procedure :: end           => port_end_
     end type paleoemu_port_t
 
 contains
@@ -179,6 +211,8 @@ contains
         if (nml_has_param(ctx%par_file, ctx%instance, "bias")) call nml_read(ctx%par_file, ctx%instance, "bias", self%bias)
         if (nml_has_param(ctx%par_file, ctx%instance, "bias_scale")) &
             call nml_read(ctx%par_file, ctx%instance, "bias_scale", self%bias_scale)
+        if (nml_has_param(ctx%par_file, ctx%instance, "alpha_ins")) &
+            call nml_read(ctx%par_file, ctx%instance, "alpha_ins", self%alpha_ins)
         if (nml_has_param(ctx%par_file, ctx%instance, "scale_dto")) &
             call nml_read(ctx%par_file, ctx%instance, "scale_dto", self%scale_dto)
         if (nml_has_param(ctx%par_file, ctx%instance, "dto_nsd")) &
@@ -189,6 +223,11 @@ contains
             call fesm_error(proc, "filter_start must be training or equilibrium", &
                             "instance "//trim(self%name)//": filter_start = "//trim(self%filter_start))
         end if
+        if (nml_has_param(ctx%par_file, ctx%instance, "ice_source")) &
+            call nml_read(ctx%par_file, ctx%instance, "ice_source", self%ice_source)
+        if (nml_has_param(ctx%par_file, ctx%instance, "ice_history")) &
+            call nml_read(ctx%par_file, ctx%instance, "ice_history", self%ice_history)
+        call ice_source_check(self, proc)
         grid_name = ""
         if (nml_has_param(ctx%par_file, ctx%instance, "grid")) call nml_read(ctx%par_file, ctx%instance, "grid", grid_name)
         if (len_trim(self%file) == 0 .or. len_trim(self%reference) == 0 .or. len_trim(grid_name) == 0) then
@@ -222,10 +261,40 @@ contains
         call log_msg(LOG_INFO, "kryos_climate_paleoemu", "emulator "//trim(self%file)//" ("//trim(self%emu%temperature)// &
                      "), grid "//trim(grid_name)//" "//to_str(self%nx)//" x "//to_str(self%ny)//", beta_p "// &
                      to_str(self%beta_p)//", beta_adj "//to_str(self%beta_adj)//", scale_dtas "//to_str(self%scale_dtas)//", bias "//trim(bias_txt)// &
+                     ", alpha_ins "//to_str(self%alpha_ins)// &
                      ", ocean: "//to_str(self%emu%nlev)//" levels "//to_str(self%emu%ocean_depth(1))//"-"// &
                      to_str(self%emu%ocean_depth(self%emu%nlev))//" m, scale_dto "//to_str(self%scale_dto)//", dto_nsd "// &
-                     to_str(self%dto_nsd)//", filter_start "//trim(self%filter_start), "instance "//trim(self%name))
+                     to_str(self%dto_nsd)//", filter_start "//trim(self%filter_start)//", ice "//trim(ice_txt(self)), &
+                     "instance "//trim(self%name))
     end subroutine global_init_
+
+    subroutine ice_source_check(self, proc)
+        ! ice_source is gather or history; history needs ice_history, an existing file.
+        class(paleoemu_climate_t), intent(in) :: self
+        character(len=*),          intent(in) :: proc
+        logical :: ok
+
+        select case (trim(self%ice_source))
+        case ("gather")
+        case ("history")
+            inquire(file=trim(self%ice_history), exist=ok)
+            if (len_trim(self%ice_history) == 0 .or. .not. ok) then
+                call fesm_error(proc, "ice_source = history needs ice_history, an existing file", &
+                                "instance "//trim(self%name)//": ice_history = `"//trim(self%ice_history)//"`")
+            end if
+        case default
+            call fesm_error(proc, "ice_source must be gather or history", &
+                            "instance "//trim(self%name)//": ice_source = "//trim(self%ice_source))
+        end select
+    end subroutine ice_source_check
+
+    function ice_txt(self) result(txt)
+        class(paleoemu_climate_t), intent(in) :: self
+        character(len=PATH_LEN+64) :: txt
+        txt = "the core's (gather)"
+        if (trim(self%ice_source) == "history") txt = "the training history "//trim(self%ice_history)// &
+                                                      " against the emulator's reference"
+    end function ice_txt
 
     subroutine level_axis(self)
         ! The ocean axis `level` [m, positive down] of dto_lev: the emulator's levels (its ports declare
@@ -236,8 +305,7 @@ contains
         ax%name  = "level"
         ax%units = "m"
         ax%v     = self%emu%ocean_depth
-        if (.not. allocated(self%axes)) allocate(self%axes(0))
-        self%axes = [self%axes, ax]
+        call axes_append(self%axes, ax)
     end subroutine level_axis
 
     subroutine reference_load(self)
@@ -358,22 +426,24 @@ contains
     end subroutine global_update_
 
     subroutine reference_set(self, what)
-        ! The reference ice (the spliced present day of globe_ice) on the emulator's ice grid.
+        ! The reference ice on the emulator's ice grid: with ice_source = gather the spliced present day of
+        ! globe_ice; with history the emulator file's own (set by paleoemu_init), that of the training ice.
         class(paleoemu_climate_t), intent(inout) :: self
         character(len=*),          intent(in)    :: what
 
         real(dp), allocatable :: H(:,:), zb(:,:), zs(:,:)
 
-        call geometry_get(self, self%hi_H_ice_ref, self%hi_z_bed_ref, self%hi_z_srf_ref, H, zb, zs, what)
-        call paleoemu_set_reference(self%emu, H, zb, zs)
+        if (trim(self%ice_source) == "gather") then
+            call geometry_get(self, self%hi_H_ice_ref, self%hi_z_bed_ref, self%hi_z_srf_ref, H, zb, zs, what)
+            call paleoemu_set_reference(self%emu, H, zb, zs)
+        end if
         self%ref_set = .true.
     end subroutine reference_set
 
     subroutine step(self, st, what)
         ! One emulator update at the evaluation time (the forcing time with clock = "forcing") with the
         ! run's orbit (the forcing's elements; without them the emulator's own table at that time), the
-        ! coefficient co2 and the ice geometry the core put; then the
-        ! exports at t1.
+        ! coefficient co2 and the ice of ice_source (geometry_now); then the exports at t1.
         class(paleoemu_climate_t), intent(inout) :: self
         type(step_time_t),         intent(in)    :: st
         character(len=*),          intent(in)    :: what
@@ -385,7 +455,7 @@ contains
                                                 "instance "//trim(self%name)//": PASS_BOUNDARY sets it")
         call require_published(self, self%hi_coef(1), "coef_co2", what)
         call fields_get(self%imports, self%hi_coef(1), co2)
-        call geometry_get(self, self%hi_H_ice, self%hi_z_bed, self%hi_z_srf, H, zb, zs, what)
+        call geometry_now(self, st, H, zb, zs, what)
         if (self%imports%f(self%hi_orbit(1))%published) then
             call fields_get(self%imports, self%hi_orbit(1), orb(1))
             call fields_get(self%imports, self%hi_orbit(2), orb(2))
@@ -395,7 +465,7 @@ contains
             call paleoemu_update(self%emu, st%t_eval, co2, H, zb, zs)
         end if
         call paleoemu_downscale(self%tgt, self%emu, scale=[self%scale_dtas, 1.0_dp], bias_scale=self%bias_scale, &
-                                beta=self%beta_adj)
+                                beta=self%beta_adj, alpha_ins=self%alpha_ins)
         call exports_put(self, st%t1)
         call ocean_put(self, st%t1)
     end subroutine step
@@ -437,6 +507,26 @@ contains
             call fill_poisson(d(:, :, k), MV, 1, .true.)
         end do
     end subroutine ocean_fill
+
+    subroutine geometry_now(self, st, H, zb, zs, what)
+        ! The emulator's ice on its ice grid: the geometry the core put (gather) or the training history at
+        ! the evaluation time (history).
+        class(paleoemu_climate_t), intent(in)  :: self
+        type(step_time_t),         intent(in)  :: st
+        real(dp), allocatable,     intent(out) :: H(:,:), zb(:,:), zs(:,:)
+        character(len=*),          intent(in)  :: what
+
+        integer :: nix, niy
+
+        select case (trim(self%ice_source))
+        case ("gather")
+            call geometry_get(self, self%hi_H_ice, self%hi_z_bed, self%hi_z_srf, H, zb, zs, what)
+        case ("history")
+            nix = size(self%emu%ice_lon); niy = size(self%emu%ice_lat)
+            allocate(H(nix, niy), zb(nix, niy), zs(nix, niy))
+            call paleoemu_ice_history(trim(self%ice_history), st%t_eval, H, zb, zs)
+        end select
+    end subroutine geometry_now
 
     subroutine geometry_get(self, hH, hb, hs, H, zb, zs, what)
         ! Three imports (ice thickness, bed, surface on the instance grid) on the emulator's ice grid.
@@ -584,6 +674,7 @@ contains
         self%nx   = ctx%grid%G%nx
         self%ny   = ctx%grid%G%ny
         self%opt  = climate_opt_t(port=.true.)
+        call anchor_init(self, ctx)
         if (nml_has_param(ctx%par_file, ctx%instance, "to_ref")) call nml_read(ctx%par_file, ctx%instance, "to_ref", self%to_ref)
         if (nml_has_param(ctx%par_file, ctx%instance, "so_ref")) call nml_read(ctx%par_file, ctx%instance, "so_ref", self%so_ref)
         if ((len_trim(self%to_ref) == 0) .neqv. (len_trim(self%so_ref) == 0)) then
@@ -615,6 +706,52 @@ contains
                      " levels", "instance "//trim(self%name))
     end subroutine port_init_
 
+    subroutine anchor_init(self, ctx)
+        ! Key lapse_frac (lambda, in [0, 1], default 1) and, with lambda < 1, key z_target: a field group
+        ! (fesm_datasrc, as the data ice's) of the target surface on the port's grid, read at each update
+        ! before lapse_release (model time [yr], default never; from then on lambda = 1).
+        class(paleoemu_port_t), intent(inout) :: self
+        type(init_ctx_t),       intent(in)    :: ctx
+
+        character(len=*), parameter :: proc = "kryos_climate_paleoemu::init"
+        character(len=NAME_LEN) :: grp
+        integer :: h
+
+        if (nml_has_param(ctx%par_file, ctx%instance, "lapse_frac")) &
+            call nml_read(ctx%par_file, ctx%instance, "lapse_frac", self%lapse_frac)
+        if (self%lapse_frac < 0.0_dp .or. self%lapse_frac > 1.0_dp) then
+            call fesm_error(proc, "lapse_frac must lie in [0, 1]", "instance "//trim(self%name)//": lapse_frac = "// &
+                            to_str(self%lapse_frac))
+        end if
+        if (nml_has_param(ctx%par_file, ctx%instance, "lapse_release")) &
+            call nml_read(ctx%par_file, ctx%instance, "lapse_release", self%lapse_release)
+        grp = ""
+        if (nml_has_param(ctx%par_file, ctx%instance, "z_target")) call nml_read(ctx%par_file, ctx%instance, "z_target", grp)
+        if (self%lapse_frac == 1.0_dp) then
+            if (len_trim(grp) > 0) call log_msg(LOG_INFO, "kryos_climate_paleoemu", "z_target unused: lapse_frac = 1", &
+                                                "instance "//trim(self%name))
+            return
+        end if
+        if (len_trim(grp) == 0) then
+            call fesm_error(proc, "lapse_frac < 1 needs z_target", "instance "//trim(self%name)//": a field group "// &
+                            "of the target surface on the port's grid (e.g. IceHistory-Willeit2019_topo z_srf)")
+        end if
+        call fields_init(self%zst, trim(self%name)//":z_target")
+        call fields_add(self%zst, "z_target", "m", FIELD_INSTANT, FIELD_INTENSIVE, h, grid=trim(ctx%grid_name), &
+                        dims=[self%nx, self%ny])
+        call fields_lock(self%zst)
+        call datasrc_init(self%ds, trim(ctx%par_file), trim(ctx%instance), self%zst, [character(len=8) :: "z_target"], &
+                          ctx%grid, DATASRC_DEFAULTS, var_defs=pack(ctx%library, len_trim(ctx%library) > 0), &
+                          domain=trim(ctx%domain), time_ref=ctx%time_ref)
+        call datasrc_describe(self%ds)
+        self%has_zt = .true.
+        call log_msg(LOG_INFO, "kryos_climate_paleoemu", "port: the lapse correction anchored to z_target ("// &
+                     trim(grp)//"), lapse_frac "//to_str(self%lapse_frac), "instance "//trim(self%name))
+        if (self%lapse_release < huge(1.0_dp)) &
+            call log_msg(LOG_INFO, "kryos_climate_paleoemu", "port: the anchoring released (lambda = 1) from t = "// &
+                         to_str(self%lapse_release)//" yr", "instance "//trim(self%name))
+    end subroutine anchor_init
+
     subroutine ocean_ref_load(self, ctx)
         ! The present-day ocean of the groups to_ref, so_ref (the par file, else the first library file
         ! holding them; the keys of a snapshot's to and so: units, scaling, fill), its annual mean, on the
@@ -638,8 +775,7 @@ contains
         ax%name  = "depth"
         ax%units = "m"
         ax%v     = zt
-        if (.not. allocated(self%axes)) allocate(self%axes(0))
-        self%axes = [self%axes, ax]
+        call axes_append(self%axes, ax)
 
         k = 0
         if (allocated(ctx%axes)) k = axis_find(ctx%axes, "level")
@@ -762,38 +898,60 @@ contains
         type(step_time_t),      intent(in)    :: st
         integer,                intent(in)    :: pass
         associate (unused => st%t1); end associate
-        if (pass == PASS_BOUNDARY) call copy_imports(self, "init_state")
+        if (pass == PASS_BOUNDARY) call copy_imports(self, st, "init_state")
     end subroutine port_init_state_
 
     subroutine port_update_(self, st)
         class(paleoemu_port_t), intent(inout) :: self
         type(step_time_t),      intent(in)    :: st
-        associate (unused => st%t1); end associate
-        call copy_imports(self, "update")
+        call copy_imports(self, st, "update")
     end subroutine port_update_
 
-    subroutine copy_imports(self, what)
-        ! tas, pr, z_srf_clim, lapse, beta_p as remapped, with their validity; with an ocean, the profiles.
+    subroutine copy_imports(self, st, what)
+        ! tas, pr, z_srf_clim, lapse, beta_p as remapped, with their validity; with lapse_frac < 1 before
+        ! lapse_release, tas, pr and lapse anchored to z_target at the evaluation time; with an ocean, the profiles.
         class(paleoemu_port_t), intent(inout) :: self
+        type(step_time_t),      intent(in)    :: st
         character(len=*),       intent(in)    :: what
 
-        real(dp), allocatable :: a3(:,:,:), a2(:,:)
+        real(dp), allocatable :: tas(:,:,:), lapse(:,:,:), a3(:,:,:), zc(:,:), a2(:,:), zt(:,:)
         real(dp) :: t0, t1
+        integer  :: m
+        logical  :: anchored
 
-        allocate(a3(self%nx, self%ny, NMON), a2(self%nx, self%ny))
+        anchored = self%has_zt .and. st%t_eval < self%lapse_release
+        allocate(tas(self%nx, self%ny, NMON), lapse(self%nx, self%ny, NMON), a3(self%nx, self%ny, NMON), &
+                 zc(self%nx, self%ny), a2(self%nx, self%ny))
 
         call require_published(self, self%hi_tas, "tas", what)
-        call fields_get(self%imports, self%hi_tas, a3, t0=t0, t1=t1)
-        call fields_put(self%exports, self%h_tas, a3, t1=t1, t0=t0)
-        call require_published(self, self%hi_pr, "pr", what)
-        call fields_get(self%imports, self%hi_pr, a3, t0=t0, t1=t1)
-        call fields_put(self%exports, self%h_pr, a3, t1=t1, t0=t0)
         call require_published(self, self%hi_lapse, "lapse", what)
-        call fields_get(self%imports, self%hi_lapse, a3, t0=t0, t1=t1)
-        call fields_put(self%exports, self%h_lapse, a3, t1=t1, t0=t0)
         call require_published(self, self%hi_z_srf_clim, "z_srf_clim", what)
-        call fields_get(self%imports, self%hi_z_srf_clim, a2, t0=t0, t1=t1)
-        call fields_put(self%exports, self%h_z_srf_clim, a2, t1=t1, t0=t0)
+        call fields_get(self%imports, self%hi_z_srf_clim, zc, t0=t0, t1=t1)
+        call fields_put(self%exports, self%h_z_srf_clim, zc, t1=t1, t0=t0)
+        call fields_get(self%imports, self%hi_lapse, lapse)
+        call fields_get(self%imports, self%hi_tas, tas, t0=t0, t1=t1)
+        if (anchored) then
+            allocate(zt(self%nx, self%ny))
+            call datasrc_update(self%ds, st%t_eval)
+            call datasrc_get(self%ds, "z_target", zt)
+            do m = 1, NMON
+                tas(:, :, m) = tas(:, :, m) - (1.0_dp - self%lapse_frac)*lapse(:, :, m)*(zt - zc)
+            end do
+        end if
+        call fields_put(self%exports, self%h_tas, tas, t1=t1, t0=t0)
+        call require_published(self, self%hi_pr, "pr", what)
+        call require_published(self, self%hi_beta_p, "beta_p", what)
+        call fields_get(self%imports, self%hi_beta_p, a2)
+        call fields_get(self%imports, self%hi_pr, a3, t0=t0, t1=t1)
+        if (anchored) then
+            do m = 1, NMON
+                a3(:, :, m) = a3(:, :, m)*exp(-a2*(1.0_dp - self%lapse_frac)*lapse(:, :, m)*(zt - zc))
+            end do
+            lapse = self%lapse_frac*lapse
+        end if
+        call fields_put(self%exports, self%h_pr, a3, t1=t1, t0=t0)
+        call fields_get(self%imports, self%hi_lapse, a3, t0=t0, t1=t1)
+        call fields_put(self%exports, self%h_lapse, lapse, t1=t1, t0=t0)
         call require_published(self, self%hi_beta_p, "beta_p", what)
         call fields_get(self%imports, self%hi_beta_p, a2, t0=t0, t1=t1)
         call fields_put(self%exports, self%h_beta_p, a2, t1=t1, t0=t0)
@@ -841,6 +999,12 @@ contains
             end do
         end do
     end subroutine basin_means
+
+    subroutine port_end_(self)
+        class(paleoemu_port_t), intent(inout) :: self
+        if (self%has_zt) call datasrc_end(self%ds)
+        self%has_zt = .false.
+    end subroutine port_end_
 
     subroutine port_restart_write_(self, dir, t)
         ! Stateless: constraints restart = .false., so the core never calls this.
