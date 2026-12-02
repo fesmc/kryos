@@ -229,6 +229,7 @@
 
 &wl_zb
     filename     = "fesmdata/{domain}/{grid_name}/{grid_name}_IceHistory-Willeit2019_topo.nc"
+    fill         = "nearest"      ! NH-32KM south of 21N lies outside the SICOPOLIS grid (no ice there ever)
     name         = "z_bed"
     mode         = "transient"
     out_of_range = "error"
@@ -236,6 +237,7 @@
 
 &wl_zsl
     filename     = "fesmdata/{domain}/{grid_name}/{grid_name}_IceHistory-Willeit2019_topo.nc"
+    fill         = "nearest"      ! NH-32KM south of 21N lies outside the SICOPOLIS grid (no ice there ever)
     name         = "z_sl"
     mode         = "transient"
     out_of_range = "error"
