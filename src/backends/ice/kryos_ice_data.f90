@@ -4,7 +4,9 @@ module kryos_ice_data
     ! transient (an ice history such as PaleoMIST, a reference topography): every component downstream
     ! (the hub, a climate, a surface, the global ice field of the globe) sees them as an ice model's
     ! exports. Without H_ice the ice and without z_bed the bed are the domain's reference topography (a
-    ! present-day run on it), without z_sl the sea surface 0.
+    ! present-day run on it), without z_sl the sea surface 0. A group that is an anomaly (anomaly_ref
+    ! "slice" or "group") is added to that reference: z_bed = z_bed_ref + (b(t) - b(ref_time)) puts a
+    ! history's change of the bed on the domain's own present-day bed.
     !
     ! Each domain has its own instance and its own sources; the hub of each domain takes its ice, and
     ! globe_ice merges every domain's into the background of the globe (a global climate, a global geo).
@@ -25,6 +27,7 @@ module kryos_ice_data
     use kryos_component, only: init_ctx_t, step_time_t, constraints_t, component_optional, NAME_LEN, &
                                PASS_INIT, PASS_GEOMETRY, PASS_SPINUP, PASS_RESTART
     use kryos_ice,       only: ice_t, ice_opt_t
+    use kryos_config,    only: config_t, config_find
 
     implicit none
 
@@ -39,6 +42,7 @@ module kryos_ice_data
         type(datasrc_t)     :: ds
         type(field_state_t) :: st                        ! the fields the datasrc serves (H_ice, z_bed, z_sl)
         logical  :: has_H = .false., has_zb = .false., has_zsl = .false., has_ds = .false.   ! has_ds: any bound
+        logical  :: anom_H = .false., anom_zb = .false.  ! the group is an anomaly: added to the reference
         real(dp) :: rho_i = 0.0_dp, rho_w = 0.0_dp, dx = 0.0_dp, dy = 0.0_dp
         real(dp), allocatable :: H(:,:), z_bed(:,:), z_sl(:,:), H_prev(:,:)
         real(dp), allocatable :: z_bed_ref(:,:), H_ice_pd(:,:), footprint(:,:)
@@ -98,6 +102,8 @@ contains
         self%has_H   = bound(ctx, "H_ice")
         self%has_zb  = bound(ctx, "z_bed")
         self%has_zsl = bound(ctx, "z_sl")
+        self%anom_H  = self%has_H  .and. anomaly(ctx, "H_ice")
+        self%anom_zb = self%has_zb .and. anomaly(ctx, "z_bed")
 
         d2 = [self%nx, self%ny]
         call fields_init(self%st, trim(self%name)//":data")
@@ -114,12 +120,24 @@ contains
                               time_ref=ctx%time_ref)
             call datasrc_describe(self%ds)
         end if
-        call log_msg(LOG_INFO, "kryos_ice_data", "the ice geometry: H_ice "// &
-                     merge("from data               ", "the reference topography", self%has_H)//"; z_bed "// &
-                     merge("from data               ", "the reference topography", self%has_zb)// &
-                     "; z_sl "//merge("from data", "0        ", self%has_zsl)//"; rho_i "//to_str(self%rho_i)// &
+        call log_msg(LOG_INFO, "kryos_ice_data", "the ice geometry: H_ice "//source(self%has_H, self%anom_H)// &
+                     "; z_bed "//source(self%has_zb, self%anom_zb)//"; z_sl "// &
+                     merge("from data", "0        ", self%has_zsl)//"; rho_i "//to_str(self%rho_i)// &
                      ", rho_w "//to_str(self%rho_w), "instance "//trim(self%name))
     end subroutine data_init_
+
+    function source(has, anom) result(s)
+        ! Where a field of the geometry comes from, for the log.
+        logical, intent(in) :: has, anom
+        character(len=:), allocatable :: s
+        if (anom) then
+            s = "the reference topography + the anomaly of the data"
+        else if (has) then
+            s = "from data"
+        else
+            s = "the reference topography"
+        end if
+    end function source
 
     logical function bound(ctx, key)
         ! Does the instance group bind the field `key` to a field group?
@@ -131,6 +149,23 @@ contains
         bound = len_trim(grp) > 0
     end function bound
 
+    logical function anomaly(ctx, key)
+        ! Is the field group bound to `key` an anomaly (anomaly_ref other than "none")? The group is looked
+        ! up as the datasrc does (the par file, then the library), its defaults those of the datasrc.
+        type(init_ctx_t), intent(in) :: ctx
+        character(len=*), intent(in) :: key
+        type(config_t) :: cfg
+        character(len=NAME_LEN) :: grp
+        character(len=16) :: ref
+        call nml_read(ctx%par_file, ctx%instance, key, grp)
+        cfg%par_file = ctx%par_file
+        cfg%library  = ctx%library
+        ref = "none"
+        call nml_read(trim(config_find(cfg, trim(grp), "&"//trim(ctx%instance)//" "//key)), trim(grp), &
+                      "anomaly_ref", ref, defaults_file=DATASRC_DEFAULTS, defaults_group="datasrc_field")
+        anomaly = trim(ref) /= "none"
+    end function anomaly
+
     subroutine read_at(self, t)
         ! The fields at time t (model time; the datasrc maps it to the files' calendar).
         class(data_ice_t), intent(inout) :: self
@@ -139,12 +174,14 @@ contains
         if (self%has_ds) call datasrc_update(self%ds, t)
         if (self%has_H) then
             call datasrc_get(self%ds, "H_ice", self%H)
+            if (self%anom_H) self%H = self%H_ice_pd + self%H
             self%H = max(self%H, 0.0_dp)
         else
             self%H = self%H_ice_pd
         end if
         if (self%has_zb) then
             call datasrc_get(self%ds, "z_bed", self%z_bed)
+            if (self%anom_zb) self%z_bed = self%z_bed_ref + self%z_bed
         else
             self%z_bed = self%z_bed_ref
         end if
