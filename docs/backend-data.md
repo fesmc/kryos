@@ -35,6 +35,13 @@ domain has its own instance, so domains can read different sources, and they can
 (`"years ago"` counts from 1950 through the run clock's reference year), or
 `time_units = "clock"` for model years.
 
+**Anomalies.** A group with `anomaly_ref = "slice"` (or `"group"`) gives the change
+against its reference, and the backend adds it to the reference of its key: the
+domain's reference topography for `H_ice` and `z_bed`, 0 for `z_sl`. With
+`ref_time = 0`, `z_bed = z_bed_ref + [b(t) − b(0)]` puts a history's change of the
+bed on the domain's own present-day bed, so a history whose present-day bed differs
+from the reference (a coarser grid, another topography) leaves no offset at 0 ka.
+
 ```
 &ice_grl
     backend = "data"
@@ -59,7 +66,7 @@ floored at 0.
 
 | Export | |
 |---|---|
-| `H_ice`, `z_bed`, `z_sl` | the data |
+| `H_ice`, `z_bed`, `z_sl` | the data (an anomaly added to its reference) |
 | `z_srf` | `z_bed + H` grounded; `z_sl + (1 − ρ_i/ρ_sw) H` floating; `max(z_bed, z_sl)` without ice |
 | `f_ice`, `f_grnd`, `H_grnd` | the ice mask; grounded where ρ_i H ≥ ρ_sw (z_sl − z_bed), with the run's densities |
 | `dHidt`, `mb_net` | the change of the data over the step |

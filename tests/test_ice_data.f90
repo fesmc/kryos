@@ -6,6 +6,8 @@ program test_ice_data
     !     f_grnd by the flotation rule with the run's densities;
     !   * dHidt and mb_net over the step; smb = cmb = 0; the static z_bed_ref, H_ice_pd, footprint;
     !   * without z_bed and z_sl: the reference bed and z_sl = 0;
+    !   * groups that are anomalies (anomaly_ref = "slice"): H_ice and z_bed added to the reference
+    !     topography, z_sl to 0; the reference itself at ref_time;
     !   * without any key: the reference topography (a present-day run).
 
     use precision,       only: dp
@@ -23,8 +25,8 @@ program test_ice_data
     real(dp), parameter :: DXKM = 16.0_dp
     integer :: nfail = 0
     type(init_ctx_t) :: ctx
-    type(census_t)   :: census, census2, census3
-    type(ice_slot_t) :: a, b, c
+    type(census_t)   :: census, census2, census3, census4
+    type(ice_slot_t) :: a, b, c, d
     real(dp), allocatable :: H0(:,:), H1(:,:), zb0(:,:), zb1(:,:), x(:,:), zs(:,:), fg(:,:)
     real(dp) :: rho_i, rho_w, m
     integer  :: i, j
@@ -112,6 +114,19 @@ program test_ice_data
                all(get(c, "z_srf") == 57.0_dp), "no key: the reference topography")
     call ice_end(c)
 
+    ! ---- anomalies against the record at 5 ka: added to the reference topography, z_sl to 0 ----------
+    ctx%instance = "ice_w"
+    call ice_create(d, ctx, census4)
+    call ice_init(d, ctx)
+    call ice_init_state(d, st(-10000.0_dp, -10000.0_dp), PASS_INIT)
+    call check(maxval(abs(get(d, "H_ice") - (7.0_dp + H0 - H1))) == 0.0_dp .and. &
+               maxval(abs(get(d, "z_bed") - (50.0_dp + zb0 - zb1))) == 0.0_dp .and. &
+               all(get(d, "z_sl") == -50.0_dp), "anomalies at 10 ka: H_ice_pd + dH, z_bed_ref + dz_bed, 0 + dz_sl")
+    call ice_update(d, st(-10000.0_dp, -5000.0_dp))
+    call check(all(get(d, "H_ice") == 7.0_dp) .and. all(get(d, "z_bed") == 50.0_dp) .and. &
+               all(get(d, "z_sl") == 0.0_dp), "anomalies at ref_time (5 ka): the reference topography")
+    call ice_end(d)
+
     if (nfail > 0) then
         write(*,"(a,i0,a)") "test_ice_data: ", nfail, " check(s) FAILED"
         error stop 1
@@ -143,9 +158,16 @@ contains
         write(u,'(a)') "&ice_x", ' backend = "data"', ' H_ice = "x_H"', ' z_bed = "x_zb"', ' z_sl = "x_sl"', "/", &
                        "&ice_y", ' backend = "data"', ' H_ice = "x_H"', "/", &
                        "&ice_z", ' backend = "data"', "/", &
+                       "&ice_w", ' backend = "data"', ' H_ice = "a_H"', ' z_bed = "a_zb"', ' z_sl = "a_sl"', "/", &
                        "&x_H",  ' filename = "'//F//'"', ' name = "H_ice"', ' mode = "transient"', "/", &
                        "&x_zb", ' filename = "'//F//'"', ' name = "z_bed"', ' mode = "transient"', "/", &
-                       "&x_sl", ' filename = "'//F//'"', ' name = "dz_sl"', ' mode = "transient"', "/"
+                       "&x_sl", ' filename = "'//F//'"', ' name = "dz_sl"', ' mode = "transient"', "/", &
+                       "&a_H",  ' filename = "'//F//'"', ' name = "H_ice"', ' mode = "transient"', &
+                                ' anomaly_ref = "slice"', ' ref_time = -5000.0', "/", &
+                       "&a_zb", ' filename = "'//F//'"', ' name = "z_bed"', ' mode = "transient"', &
+                                ' anomaly_ref = "slice"', ' ref_time = -5000.0', "/", &
+                       "&a_sl", ' filename = "'//F//'"', ' name = "dz_sl"', ' mode = "transient"', &
+                                ' anomaly_ref = "slice"', ' ref_time = -5000.0', "/"
         close(u)
     end subroutine write_par
 
