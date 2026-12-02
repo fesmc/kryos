@@ -42,6 +42,19 @@ its radial profile), and the same for wave B2 in `waveB2/earths/` (with `visc_lo
 work folder, not in `par/` ([The Earth search](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/earth-search.md)). `ice-earth-recon/experiments/refs-ice.sh` writes the Bagge structures
 1-8 likewise (`$KRYOS_WORK/experiments/par/E3D-B21-<k>.nml`: the 3-D par file with `visc_3d_structure = k`).
 
+## The PaleoEmu runs
+
+The CESM-3Ma emulator ([PaleoEmu](backend-paleoemu.md)) as the climate, driving chion; hand-written. Build with
+`paleoemu=1` besides the ice and geo backends of each file.
+
+| Par file | Domains | Ice | Geo | What it sets up |
+|---|---|---|---|---|
+| [kryos_North_plastic_paleoemu.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_North_plastic_paleoemu.nml) | North (NH-32KM) | plastic | none | The emulator (global part and port) driving chion, 21 to 20 ka; `[globe_ice]` the PaleoMIST history outside NH |
+| [kryos_NH-ANT_data_paleoemu.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_NH-ANT_data_paleoemu.nml) | North (NH-32KM), Antarctica (ANT-32KM) | data | none | SMB tuning: PaleoMIST's ice imposed ([data](backend-data.md)), chion (bessi; itm by `chion.model`), 80 ka to 0, the shelf diagnostics |
+| [kryos_NH-ANT_data_paleoemu_run.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_NH-ANT_data_paleoemu_run.nml) | North (NH-32KM), Antarctica (ANT-32KM) | data | none | As the previous on the geometry of an earlier kryos run (its `H_ice`, `z_bed`, `z_sl`, given with `-p`) |
+| [kryos_GRL-ANT_data_paleoemu_pd.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_GRL-ANT_data_paleoemu_pd.nml) | Greenland (GRL-16KM), Antarctica (ANT-32KM) | data | none | The present-day anchor of the tuning: the reference topography, compared with MAR and RACMO |
+| [kryos_NH-ANT_plastic_vilma2_b1_paleoemu.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_NH-ANT_plastic_vilma2_b1_paleoemu.nml) | North (NH-32KM), Antarctica (ANT-16KM) | plastic, plastic | vilma2 | `kryos_NH-ANT_plastic_vilma2_b1.nml` with the emulator and chion as diagnostics of the reconstructed geometry, 80 ka to 0 |
+
 ## The Yelmo configurations
 
 Converted from yelmox or derived from the converted files; generated, so do not edit them: change the source and

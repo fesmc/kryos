@@ -20,7 +20,7 @@ since kryos v0.1.0.
 |---|---|
 | install kryos and make a first run | [Getting started](getting-started.md) |
 | understand how a run is put together | [Architecture](architecture.qmd), [Global hub and regional domains](global-hub.qmd) |
-| configure a backend | [PlasticIceSheet](backend-plastic.md), [VILMA2](backend-vilma2.md), [smb_simple](backend-smb-simple.md) |
+| configure a backend | [PlasticIceSheet](backend-plastic.md), [data](backend-data.md), [VILMA2](backend-vilma2.md), [PaleoEmu](backend-paleoemu.md), [smb_simple](backend-smb-simple.md) |
 | look up a par file | [Par files](reference-par-files.md) |
 | run the glacial-cycle experiments | [ice-earth-recon](https://github.com/awi-esc/ice-earth-recon) |
 

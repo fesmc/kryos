@@ -90,7 +90,8 @@ root:
 | `yelmo` | [fesmc/yelmo](https://github.com/fesmc/yelmo) (with FastHydrology, elsa, tracer) | `yelmo=1` |
 | `FastIsostasy` | [palma-ice/FastIsostasy](https://github.com/palma-ice/FastIsostasy) | `fastisostasy=1` (default on) |
 | `chion` | [fesmc/chion](https://github.com/fesmc/chion) | `chion=1` (default on) |
-| `insol` | [fesmc/insol](https://github.com/fesmc/insol) | `insol=1` (default on; chion needs it) |
+| `insol` | [fesmc/insol](https://github.com/fesmc/insol) | always (the forcing's orbit, chion's insolation) |
+| `PaleoEmu` | [fesmc/PaleoEmu](https://github.com/fesmc/PaleoEmu) | `paleoemu=1` |
 
 `make check` needs every checkout whatever the switches: it first compares the synchronised copies in `input/` with
 their sources (`make input-check`).
@@ -134,7 +135,8 @@ Switches:
 | `vilma` | 0 | geo backend `vilma2` (the global Earth and its regional ports): `vilma2/libvilma/include/libvilma.a`, SHTns of fesm-utils; off: stub, `test_geo_vilma2` and `test_gia_sequence` not built |
 | `yelmo` | 1 | ice backend `yelmo` (+ FastHydrology, elsa, tracer, LIS, FFTW); off: stub, the Yelmo experiments are stubs too |
 | `fastisostasy` | 1 | geo backend `fastisostasy`; off: stub |
-| `chion`, `insol` | 1 | surface backend `chion` (needs `insol=1`); off: stub |
+| `chion` | 1 | surface backend `chion`; off: stub |
+| `paleoemu` | 0 | climate backend `paleoemu`: `PaleoEmu/fortran/build/libpaleoemu.a`, built by `make kryos` with kryos' compiler and fesm-utils; off: stub, `test_climate_paleoemu` not built |
 | `cism`, `pism`, `rembo` | 0 | stop: the adapters do not exist yet |
 
 Build notes:
@@ -469,8 +471,8 @@ forcing instance.
 ## Next
 
 - How a run is put together: [Architecture](architecture.qmd), [Global hub and regional domains](global-hub.qmd).
-- The backends: [PlasticIceSheet](backend-plastic.md), [VILMA2](backend-vilma2.md),
-  [smb_simple](backend-smb-simple.md).
+- The backends: [PlasticIceSheet](backend-plastic.md), [data](backend-data.md), [VILMA2](backend-vilma2.md),
+  [PaleoEmu](backend-paleoemu.md), [smb_simple](backend-smb-simple.md).
 - How to run the glacial-cycle simulations: [Imposed ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/imposed-ice.md), [Online ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/online-ice.md),
   [Ensembles](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/ensembles.md), [The Earth search](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/earth-search.md), [Analysis and figures](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/analysis.md).
 - The science they serve: [the reconstruction of the last glacial cycle](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/index.md).

@@ -9,7 +9,7 @@
 #   <dir>        a new folder, e.g. $KRYOS_WORK/plastic (the shared folder of env.sh); it gets kryos/ (<kryos ref>, default main) with
 #                the dependency checkouts inside. An existing install is updated by configme, not replaced.
 #   BUILD        the make flags of the backends (default "yelmo=0 fastisostasy=0 vilma=1 plastic=1 openmp=1": the plastic
-#                ice backend with VILMA2)
+#                ice backend with VILMA2; paleoemu=1 adds the climate backend paleoemu)
 #   CONFIGME     the configme command (configme >= 0.16.1: vilma2 and PlasticIceSheet in the kryos set; default configme)
 #
 # The data come from the shared stores of p_forclima (tools/levante/env.sh): FesmData ($FESMDATA, kept up to date
@@ -27,7 +27,7 @@ exec > >(tee -a "$W/stack.log") 2>&1
 echo "== $(date -Is) configme install kryos:$KREF in $W"
 $CONFIGME install kryos:$KREF -m awi_albedo -c ifx --build-deps > "$W/install.log" 2>&1 || { tail -30 "$W/install.log"; exit 1; }
 cd kryos
-for p in kryos fesm-utils vilma2 PlasticIceSheet yelmo FastIsostasy chion insol; do
+for p in kryos fesm-utils vilma2 PlasticIceSheet PaleoEmu yelmo FastIsostasy chion insol; do
     d=.; [ $p = kryos ] || d=$p
     printf "%-16s %s\n" $p "$(git -C $d log --oneline -1)"
 done

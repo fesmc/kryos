@@ -62,7 +62,7 @@ built only when missing: `configme install kryos` builds them.
 | `debug=1\|2` | 0 | debug or profiling flags from the compiler fragment |
 | `yelmo` | 1 | ice backend `yelmo`: adapter, `INC_YELMO`/`LIB_YELMO` (+ FastHydrology, elsa, tracer, LIS, FFTW) |
 | `fastisostasy` | 1 | geo backend `fastisostasy` (regional and global part): adapter, `INC_ISOSTASY`/`LIB_ISOSTASY` (+ LIS, FFTW); off: stub, and `tests/test_geo_fastisostasy.f90` is not built (`test_skip`) |
-| `chion`, `insol` | 1 | surface backend `chion`: `chion=1` compiles the chion host (with its orbit) into the adapter and needs `insol=1`; off: stub |
+| `chion` | 1 | surface backend `chion`: `chion=1` compiles the chion host into the adapter; off: stub. insol is always linked (the forcing's orbit, `kryos_orbit`) |
 | `vilma` | 0 | geo backend `vilma2` (the global Earth and the regional port): adapter, `INC_VILMA`/`LIB_VILMA` (`libvilma.a` of `vilma2/`), SHTns of fesm-utils (`LIB_SHTNS`; LIS, FFTW); off: stub, and `tests/test_geo_vilma2.f90` is not built (`test_skip`), `tests/test_geo_vilma2_stub.f90` is |
 | `plastic` | 0 | ice backend `plastic` (docs/dev/plastic-backend.md): adapter, `INC_PLASTIC`/`LIB_PLASTIC` (`PlasticIceSheet/libplastic/include/libplastic.a`, built by `make kryos` with `lis=1`); off: stub, and `tests/test_ice_plastic.f90` is not built (`test_skip`) |
 | `cism`, `pism`, `rembo` | 0 | stop with the phase in which the adapter arrives |
@@ -115,7 +115,7 @@ For backend `foo` of component `ice`:
   `libkryos/include` and fesm-utils, so a bare module name that exists in
   two libraries (`precision` in fesm-utils and FastIsostasy) resolves to
   fesm-utils. kryos' own modules are all prefixed `kryos_`.
-- The marine_shelf and pico code of yelmox is compiled in kryos (`src/backends/shelf/marine_shelf/`, modules `kryos_mshlf*`); it needs no switch. The chion host and orbit modules are inside `kryos_surface_chion.f90`.
+- The marine_shelf and pico code of yelmox is compiled in kryos (`src/backends/shelf/marine_shelf/`, modules `kryos_mshlf*`); it needs no switch. The chion host module is inside `kryos_surface_chion.f90`; the orbit control (`kryos_orbit`, shared with the climate paleoemu and chion) is `src/backends/kryos_orbit.f90`, always built with insol.
 - The yelmo adapter compiles against `yelmo.mod` and holds a `yelmo_class`,
   but the placeholder calls nothing in libyelmo, so no libyelmo member is
   linked yet.
