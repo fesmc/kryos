@@ -154,7 +154,7 @@ module kryos_component
 
     public :: step_time_of, sec_year_check
     public :: backend_admit, component_identity, component_close, component_enter, component_leave
-    public :: component_axis, component_optional, component_core_filled, month_axis, axis_find, axes_equal
+    public :: component_axis, component_optional, component_core_filled, month_axis, axis_find, axes_equal, axes_append
     public :: census_count, kryos_mask
     public :: component_init_state, component_restart_files, component_write_output, component_end, component_output
     public :: component_prepare, component_prepare_call
@@ -691,9 +691,27 @@ contains
                 "` is not declared by any producer initialised before instance `"//trim(c%name)//"`", &
                 "the producer (climate for `depth`) must be initialised first and pass its axis in ctx%axes")
         end if
-        c%axes = [c%axes, ax]
+        call axes_append(c%axes, ax)
         nz = size(ax%v)
     end function component_axis
+
+    subroutine axes_append(axes, ax)
+        ! Append a copy of `ax` to `axes` (allocated if absent). Element by element, not `axes = [axes, ax]`:
+        ! an array constructor of a type with an allocatable component may copy it shallowly (Intel), and
+        ! the temporary's deallocation then frees the values the axes still point to.
+        type(axis_t), allocatable, intent(inout) :: axes(:)
+        type(axis_t),              intent(in)    :: ax
+        type(axis_t), allocatable :: tmp(:)
+        integer :: i, n
+        n = 0
+        if (allocated(axes)) n = size(axes)
+        allocate(tmp(n + 1))
+        do i = 1, n
+            tmp(i) = axes(i)
+        end do
+        tmp(n + 1) = ax
+        call move_alloc(tmp, axes)
+    end subroutine axes_append
 
     function month_axis() result(ax)
         ! The canonical month axis: 12 values 1..12.

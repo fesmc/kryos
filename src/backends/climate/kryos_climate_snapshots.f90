@@ -27,7 +27,7 @@ module kryos_climate_snapshots
     use ncio,                 only: nc_create, nc_write_dim, nc_write, nc_open, nc_close, nc_time_index
     use kryos_outfile,        only: outfile_var2d, outfile_var3d
     use regions,              only: regions_select
-    use kryos_component,      only: init_ctx_t, step_time_t, constraints_t, axis_t, &
+    use kryos_component,      only: init_ctx_t, step_time_t, constraints_t, axis_t, axes_append, &
                                     component_write_output, sec_year_check, NAME_LEN, PATH_LEN, &
                                     PASS_BOUNDARY, PASS_RESTART
     use kryos_climate,        only: climate_t
@@ -333,8 +333,7 @@ contains
         ax%units = "m"
         allocate(ax%v(size(self%snap%ref%depth)))
         ax%v = real(self%snap%ref%depth, dp)
-        if (.not. allocated(self%axes)) allocate(self%axes(0))
-        self%axes = [self%axes, ax]
+        call axes_append(self%axes, ax)
     end subroutine depth_axis
 
     ! =========================================================================

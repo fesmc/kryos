@@ -99,7 +99,7 @@ module kryos_climate_paleoemu
     use kryos_snap_nml,  only: group_file
     use regions,         only: regions_basin_ids, regions_select
     use ncio,            only: nc_read, nc_read_attr, nc_size, nc_create, nc_write_dim, nc_write
-    use kryos_component, only: init_ctx_t, step_time_t, constraints_t, axis_t, axis_find, NAME_LEN, PATH_LEN, &
+    use kryos_component, only: init_ctx_t, step_time_t, constraints_t, axis_t, axis_find, axes_append, NAME_LEN, PATH_LEN, &
                                PASS_INIT, PASS_BOUNDARY, PASS_RESTART, component_write_output
     use kryos_climate,   only: climate_t, climate_opt_t
     use paleoemu,        only: paleoemu_class, paleoemu_target_class, paleoemu_init, paleoemu_set_reference, &
@@ -305,8 +305,7 @@ contains
         ax%name  = "level"
         ax%units = "m"
         ax%v     = self%emu%ocean_depth
-        if (.not. allocated(self%axes)) allocate(self%axes(0))
-        self%axes = [self%axes, ax]
+        call axes_append(self%axes, ax)
     end subroutine level_axis
 
     subroutine reference_load(self)
@@ -776,8 +775,7 @@ contains
         ax%name  = "depth"
         ax%units = "m"
         ax%v     = zt
-        if (.not. allocated(self%axes)) allocate(self%axes(0))
-        self%axes = [self%axes, ax]
+        call axes_append(self%axes, ax)
 
         k = 0
         if (allocated(ctx%axes)) k = axis_find(ctx%axes, "level")
