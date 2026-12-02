@@ -63,7 +63,12 @@ contains
                     call fields_get(ice%c%exports, ice%c%h_H_ice_pd,  hpd)
                     call fields_get(ice%c%exports, ice%c%h_z_bed_ref, zbr)
                     call grid_cdo_read_desc(g, trim(run%dom(d)%grid(C_ICE)), trim(run%cfg%map_fldr))
-                    call globe_ice_add_domain(gi, cpl, trim(run%dom(d)%name), g, fp, hpd, zbr)
+                    if (run%dom(d)%priority > 0) then              ! overlapping domains: the higher owns the shared cells
+                        call globe_ice_add_domain(gi, cpl, trim(run%dom(d)%name), g, fp, hpd, zbr, &
+                                                  priority=run%dom(d)%priority)
+                    else
+                        call globe_ice_add_domain(gi, cpl, trim(run%dom(d)%name), g, fp, hpd, zbr)
+                    end if
                     deallocate(fp, hpd, zbr)
                 end associate
             end do

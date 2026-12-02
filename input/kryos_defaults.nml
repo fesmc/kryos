@@ -63,6 +63,8 @@
     regions    = "regions"
     basins     = ""
     out_2D     = "none"                        ! hub output schedule
+    priority   = 0                             ! domains that overlap on the global grids: the higher priority owns the
+                                               ! cells they share (globe_ice's owner weights); 0 = none (no overlap allowed)
     ice        = ""                            ! instance of each component, "" = absent
     geo        = ""
     climate    = ""
