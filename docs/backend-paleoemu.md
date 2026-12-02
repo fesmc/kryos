@@ -27,8 +27,8 @@ profiles (set A), the present day plus the emulator's change ([The ocean](#the-o
 - **Build:** `paleoemu=1`.
   - `config/common.mk` expects `PaleoEmu/fortran/build` (`libpaleoemu.a`,
     `paleoemu.mod`), a sibling checkout or symlink `PaleoEmu`.
-  - Build it with the compiler and the fesm-utils of kryos: `make paleoemu-static`
-    (it is serial and uses ncio).
+  - `make kryos paleoemu=1` builds it with the compiler and the fesm-utils of kryos (it is
+    serial and uses ncio).
   - Without it, the stub stops the run.
 - **Code:** [fesmc/PaleoEmu](https://github.com/fesmc/PaleoEmu).
   - The Fortran module is `fortran/paleoemu.f90`.

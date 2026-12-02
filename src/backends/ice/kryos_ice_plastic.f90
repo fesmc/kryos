@@ -3,8 +3,9 @@ module kryos_ice_plastic
     ! PlasticIceSheet (module plastic_ice), as Gowan et al. (2021) built PaleoMIST, run online: at every
     ! update the ice mask of the margin chronology at t1 (kryos_plastic_margin), the basal shear stress
     ! at t1 (kryos_plastic_taub) and the imported bed and sea level give the thickness (plastic_solve,
-    ! warm-started from the last solution), or, with drive = "smb", the imported smb does
-    ! (plastic_solve_smb). Built with plastic=1; otherwise kryos_ice_plastic_stub.f90 provides this module.
+    ! warm-started from the last solution; with taub_method = "coulomb" the Coulomb yield law,
+    ! plastic_solve_coulomb), or, with drive = "smb", the imported smb does (plastic_solve_smb). Built with
+    ! plastic=1; otherwise kryos_ice_plastic_stub.f90 provides this module.
     ! Everything is dp, as the exchange.
     !
     ! The ice is imposed, not integrated: dHidt = (H - H_prev)/dt and mb_net = rho_i dHidt, the mass
@@ -28,13 +29,20 @@ module kryos_ice_plastic
                                NAME_LEN, PATH_LEN, PASS_INIT, PASS_GEOMETRY, PASS_SPINUP, PASS_RESTART
     use kryos_outfile,   only: outfile_dims_2d, outfile_open, outfile_var2d
     use kryos_ice,       only: ice_t, ice_opt_t
-    use kryos_plastic_margin, only: margin_t, margin_init, margin_at, margin_footprint, margin_interp_code
-    use kryos_plastic_taub,   only: taub_t, taub_method_code, TAUB_M_CONST, TAUB_M_FILE, TAUB_M_DOMAINS, taub_set_const, &
-                                    taub_read_field, taub_read_domains, taub_read_scale, taub_at, &
-                                    taub_read_domain_factor, taub_set_smooth
+    use kryos_plastic_margin, only: margin_t, margin_init, margin_interp_code, margin_set_t, margin_set_init, &
+                                    margin_set_add, margin_set_at, margin_set_footprint, margin_region, &
+                                    margin_footprint_read
+    use kryos_config,    only: config_t, config_validate, config_read
+    use kryos_plastic_taub,   only: taub_t, taub_method_code, TAUB_M_CONST, TAUB_M_FILE, TAUB_M_DOMAINS, TAUB_M_COULOMB, &
+                                    taub_set_const, taub_read_field, taub_read_domains, taub_read_scale, taub_at, &
+                                    taub_read_domain_factor, taub_set_smooth, taub_read_coulomb, taub_mu, &
+                                    taub_set_lambda_fixed, taub_read_lambda_bed
+    use kryos_plastic_bed,    only: relaxed_bed, RHO_M
     use kryos_plastic_friction, only: friction_t, friction_law, friction_map
     use plastic_ice,     only: plastic_par_t, plastic_t, plastic_glen_t, plastic_sliding_t, plastic_init, &
-                               plastic_solve, plastic_solve_smb, plastic_end, plastic_smb_flux_divergence, &
+                               plastic_solve, plastic_solve_coulomb, plastic_coulomb_taub, plastic_coulomb_law_t, &
+                               plastic_solve_smb, &
+                               plastic_end, plastic_smb_flux_divergence, &
                                plastic_stress_residual, plastic_margin_frac_from_sdist, PLASTIC_OK, &
                                PLASTIC_NOT_CONVERGED, plastic_inv_ctrl_t, plastic_inv_info_t, plastic_smb_inversion, &
                                plastic_flow_direction
@@ -52,7 +60,7 @@ module kryos_ice_plastic
         type(plastic_par_t)     :: par
         type(plastic_glen_t)    :: rheo
         type(plastic_sliding_t) :: slide
-        type(margin_t)          :: mg
+        type(margin_set_t)      :: ms                     ! the margin chronology (margin_file) and its patches
         type(taub_t)            :: tb
         character(len=8)  :: drive = "taub"              ! "taub": plastic_solve | "smb": plastic_solve_smb
         logical           :: closure = .false.           ! rheology and sliding set (drive = "smb", mass_balance = "implied")
@@ -66,6 +74,11 @@ module kryos_ice_plastic
         real(dp), allocatable :: z_bed_ref(:,:), H_ice_pd(:,:), footprint(:,:)   ! static
         real(dp), allocatable :: z_bed(:,:), z_sl(:,:)   ! [m] the bed and sea level of the last solve
         real(dp), allocatable :: tau_b(:,:), sd(:,:)     ! [Pa], [m] its basal shear stress and signed distance
+        real(dp), allocatable :: mu(:,:)                 ! taub_method = "coulomb": c_f lambda of the last solve
+        character(len=PATH_LEN) :: footprint_file = ""   ! footprint_file, footprint_var: the footprint of the ensemble
+        character(len=NAME_LEN) :: footprint_var = "footprint"   ! (else the margins'; see footprint_set)
+        character(len=8)  :: lambda_bed = "file"         ! "coulomb": lambda fixed, of the bed of taub_lambda_file |
+                                                         ! of the relaxed reference bed ("relaxed") | "current"
         logical,  allocatable :: mask(:,:)               ! its ice mask
         real(dp), allocatable :: mfrac(:,:)              ! margin_position = "sdist": the margin's distance from the
                                                          ! ice-free cell centres [fraction of the spacing]; else
@@ -131,12 +144,24 @@ contains
         self%H_ice_pd  = ctx%ref%H_ice
         call constants_check(self, ctx)
 
-        self%footprint = margin_footprint(self%mg)
+        call footprint_set(self)
         allocate(self%z_bed(self%nx, self%ny), self%z_sl(self%nx, self%ny), self%tau_b(self%nx, self%ny), &
                  self%sd(self%nx, self%ny), self%mask(self%nx, self%ny), self%H_prev(self%nx, self%ny))
         self%z_bed  = self%z_bed_ref
         self%z_sl   = 0.0_dp
         self%H_prev = 0.0_dp
+        if (self%tb%method == TAUB_M_COULOMB) then
+            allocate(self%mu(self%nx, self%ny))
+            self%mu = 0.0_dp
+            if (trim(self%lambda_bed) == "relaxed") then
+                ! lambda fixed in time on the reference bed relaxed by local isostasy (relative to present sea level):
+                ! it depends on the reference topography of the run (refcorr: the Earth)
+                call taub_set_lambda_fixed(self%tb, relaxed_bed(self%z_bed_ref, self%H_ice_pd, self%par%rho_i))
+                call log_msg(LOG_INFO, "kryos_ice_plastic", "taub_lambda_bed relaxed: lambda fixed on z_bed_ref + "// &
+                             "(rho_i/"//to_str(RHO_M)//") H_ice_pd, "//to_str(count(self%tb%lam < 1.0_dp))// &
+                             " cells below 1", "instance "//trim(self%name))
+            end if
+        end if
         if (self%implied) then
             allocate(self%divq(self%nx, self%ny), self%q_land(self%nx, self%ny), self%q_marine(self%nx, self%ny), &
                      self%us_x(self%nx, self%ny), self%us_y(self%nx, self%ny))
@@ -187,6 +212,10 @@ contains
             call mask_at(self, st%t1)
             if (trim(self%drive) == "taub") then
                 call forcing_taub(self, st%t1)
+                if (self%tb%method == TAUB_M_COULOMB) then
+                    call plastic_coulomb_taub(self%ps, self%z_bed, self%z_sl, self%mu, self%mask, coulomb_law(self%tb))
+                    self%tau_b = self%ps%tau_b
+                end if
             else
                 self%tau_b = driving_stress(self)
             end if
@@ -302,6 +331,11 @@ contains
             if (self%tb%method == TAUB_M_DOMAINS) &
                 call outfile_var2d(file, "taub_domain", real(self%tb%dom, dp), n, ncid, "1", "Basal shear stress domain", &
                                    table=TABLE)
+            if (self%tb%method == TAUB_M_COULOMB) then
+                call outfile_var2d(file, "taub_region", real(self%tb%reg, dp), n, ncid, "1", &
+                                   "Region of the Coulomb law's c_f", table=TABLE)
+                call outfile_var2d(file, "taub_mu", self%mu, n, ncid, "1", "Coulomb coefficient c_f lambda", table=TABLE)
+            end if
             if (self%implied) then
                 call outfile_var2d(file, "div_q", self%divq, n, ncid, "m yr-1", &
                                    "Divergence of the ice flux (ice equivalent)", table=TABLE)
@@ -393,8 +427,14 @@ contains
         select case (trim(self%drive))
         case ("taub")
             call forcing_taub(self, t)
-            call plastic_solve(self%ps, self%z_bed, self%z_sl, self%tau_b, self%mask, warm=warm, stat=stat, &
-                               margin_frac=self%mfrac)
+            if (self%tb%method == TAUB_M_COULOMB) then
+                call plastic_solve_coulomb(self%ps, self%z_bed, self%z_sl, self%mu, self%mask, coulomb_law(self%tb), &
+                                           warm=warm, stat=stat, margin_frac=self%mfrac)
+                self%tau_b = self%ps%tau_b
+            else
+                call plastic_solve(self%ps, self%z_bed, self%z_sl, self%tau_b, self%mask, warm=warm, stat=stat, &
+                                   margin_frac=self%mfrac)
+            end if
         case ("smb")
             if (.not. published(self, self%hi_smb)) then
                 call fesm_error("kryos_ice_plastic::solve", "drive = 'smb' needs the smb import", "instance "// &
@@ -425,17 +465,29 @@ contains
         ! ("face"); between the slices the interpolated sd moves the margin within the cells.
         class(plastic_ice_t), intent(inout) :: self
         real(dp),             intent(in)    :: t
-        call margin_at(self%mg, t, self%mask, self%sd)
+        call margin_set_at(self%ms, t, self%mask, self%sd)
         if (allocated(self%mfrac)) call plastic_margin_frac_from_sdist(self%sd, self%mask, self%dx, self%dy, self%mfrac)
     end subroutine mask_at
 
     subroutine forcing_taub(self, t)
-        ! tau_b at t (drive = "taub"; with "smb" the solve derives it): positive on every ice cell.
+        ! tau_b at t (drive = "taub"; with "smb" the solve derives it): positive on every ice cell. With
+        ! taub_method = "coulomb" the law's coefficient mu = c_f lambda on the current bed and sea level instead
+        ! (the solve returns tau_b): positive on every ice cell, i.e. each in a region with c_f.
         class(plastic_ice_t), intent(inout) :: self
         real(dp),             intent(in)    :: t
 
         integer :: n
 
+        if (self%tb%method == TAUB_M_COULOMB) then
+            call taub_mu(self%tb, self%z_bed, self%z_sl, self%mu)
+            n = count(self%mask .and. .not. self%mu > 0.0_dp)
+            if (n > 0) then
+                call fesm_error("kryos_ice_plastic::solve", to_str(n)//" ice cells have no Coulomb region at t = "// &
+                                to_str(t)//" yr", "instance "//trim(self%name)//": region 0 of taub_region_file; "// &
+                                trim(self%tb%src))
+            end if
+            return
+        end if
         call taub_at(self%tb, t, self%tau_b)
         n = count(self%mask .and. .not. self%tau_b > 0.0_dp)
         if (n > 0) then
@@ -581,6 +633,13 @@ contains
         m = a(k)
         if (mod(n, 2) == 0) m = 0.5_dp*(m + minval(a(k+1:n)))
     end function median
+
+    pure function coulomb_law(tb) result(law)
+        ! The library's Coulomb law of taub_method = "coulomb": p, H_N, delta.
+        type(taub_t), intent(in) :: tb
+        type(plastic_coulomb_law_t) :: law
+        law = plastic_coulomb_law_t(p=tb%p, H_N=tb%H_N, delta=tb%delta)
+    end function coulomb_law
 
     function driving_stress(self) result(tau)
         ! [Pa] rho_i g H |grad z_srf| (centred differences, one-sided at the edges): tau_b of a plastic
@@ -775,13 +834,14 @@ contains
 
         character(len=*), parameter :: proc = "kryos_ice_plastic::init"
         character(len=PATH_LEN) :: margin_file, taub_file, taub_domain_file, taub_scale_file, taub_domain_factor_file
+        character(len=PATH_LEN) :: taub_region_file, taub_cf_file, taub_lambda_file
         character(len=NAME_LEN) :: margin_var, margin_interp, margin_extrapolate, mode, taub_method, taub_var
         character(len=NAME_LEN) :: taub_domain_var, taub_id_var, taub_value_var, taub_time_var, taub_override_grp
         character(len=NAME_LEN) :: slide_law, margin_position, mass_balance
         real(dp) :: mb_smooth_km, taub_smooth_km, inv_smooth_km, inv_smooth_smb_km, inv_sigma_smb_min, inv_sigma_cold
         character(len=:), allocatable :: who
         real(dp) :: margin_H_min, taub_const, taub_default, rheo_A, rheo_n, slide_beta, slide_m, slide_C, slide_u0
-        real(dp) :: slide_umax
+        real(dp) :: slide_umax, taub_HN, taub_p, taub_delta, taub_lam_min, taub_zb0, taub_zb1
         type(friction_t) :: fr
         integer,  allocatable :: codes(:)
         real(dp), allocatable :: vals(:)
@@ -795,6 +855,9 @@ contains
         taub_domain_file = "";  taub_domain_var = "taub_domain";  taub_id_var = "domain_id";  taub_value_var = "taub"
         taub_time_var = "taub_t";  taub_override_grp = "";  taub_default = 0.0_dp;  taub_scale_file = ""
         taub_domain_factor_file = "";  taub_smooth_km = 50.0_dp
+        taub_region_file = "";  taub_cf_file = "";  taub_lambda_file = "kryos_data/plastic/{grid_name}_lambda_bed.nc"
+        taub_HN = 0.0_dp;  taub_p = 1.0_dp;  taub_delta = 0.05_dp
+        taub_lam_min = 1.0_dp;  taub_zb0 = -300.0_dp;  taub_zb1 = 200.0_dp
         mode = "surface"
         rheo_A = 0.0_dp;  rheo_n = 3.0_dp
         slide_law = "none";  slide_beta = 0.0_dp;  slide_m = 1.0_dp;  slide_C = 0.0_dp;  slide_u0 = 0.0_dp
@@ -838,6 +901,16 @@ contains
         call rd_s("taub_domain_factor_file", taub_domain_factor_file)
         call rd_s("taub_scale_file", taub_scale_file)
         call rd_r("taub_smooth_km", taub_smooth_km)
+        call rd_s("taub_region_file", taub_region_file)
+        call rd_s("taub_cf_file", taub_cf_file)
+        call rd_r("taub_HN", taub_HN)
+        call rd_r("taub_p", taub_p)
+        call rd_r("taub_delta", taub_delta)
+        call rd_r("taub_lam_min", taub_lam_min)
+        call rd_r("taub_zb0", taub_zb0)
+        call rd_r("taub_zb1", taub_zb1)
+        call rd_s("taub_lambda_bed", self%lambda_bed)
+        call rd_s("taub_lambda_file", taub_lambda_file)
         ! rheology and sliding (drive = "smb"; mass_balance = "implied")
         call rd_r("rheo_A", rheo_A)
         call rd_r("rheo_n", rheo_n)
@@ -894,8 +967,10 @@ contains
         end select
         if (len_trim(margin_file) == 0) call fesm_error(proc, "margin_file is not set", who)
         call substitute(margin_file, ctx)
-        call margin_init(self%mg, trim(margin_file), trim(margin_var), margin_H_min, self%nx, self%ny, &
-                         self%dx, self%dy, interp, hold)
+        call margin_patches_read(self, ctx, trim(margin_file), trim(margin_var), margin_H_min, interp, hold)
+        call rd_s("footprint_file", self%footprint_file)
+        call rd_s("footprint_var", self%footprint_var)
+        if (len_trim(self%footprint_file) > 0) call substitute(self%footprint_file, ctx)
 
         ! tau_b
         if (trim(self%drive) == "taub") then
@@ -920,9 +995,38 @@ contains
                                            trim(taub_value_var), trim(taub_time_var), taub_default, hold, self%nx, &
                                            self%ny)
                 end if
+            case (TAUB_M_COULOMB)
+                if (len_trim(taub_region_file) == 0 .or. len_trim(taub_cf_file) == 0) &
+                    call fesm_error(proc, "taub_method = 'coulomb' needs taub_region_file and taub_cf_file", who)
+                if (trim(self%par%mode) /= "surface") &
+                    call fesm_error(proc, "taub_method = 'coulomb' needs mode = 'surface'", who//": mode = '"// &
+                                    trim(self%par%mode)//"' (the library's Coulomb kernel is a surface kernel)")
+                select case (trim(self%lambda_bed))
+                case ("file", "relaxed", "current")
+                case default
+                    call fesm_error(proc, "taub_lambda_bed = '"//trim(self%lambda_bed)//"' is not recognised", &
+                                    who//"; use file, relaxed or current")
+                end select
+                call substitute(taub_region_file, ctx)
+                call substitute(taub_cf_file, ctx)
+                call taub_read_coulomb(self%tb, trim(taub_region_file), trim(taub_cf_file), self%nx, self%ny, taub_p, &
+                                       taub_HN, taub_delta, taub_lam_min, taub_zb0, taub_zb1)
+                call log_msg(LOG_INFO, "kryos_ice_plastic", "taub_method coulomb: c_f "//to_str(minval(self%tb%cf))// &
+                             " to "//to_str(maxval(self%tb%cf))//" ("//to_str(size(self%tb%cf))//" regions), H_N "// &
+                             to_str(taub_HN)//" m, p "//to_str(taub_p)//", delta "//to_str(taub_delta)//", lambda "//to_str(taub_lam_min)//" at "// &
+                             to_str(taub_zb0)//" m to 1 at "//to_str(taub_zb1)//" m", who//": "//trim(taub_cf_file))
+                if (trim(self%lambda_bed) == "file") then
+                    ! lambda fixed in time on the bed of the file (relative to present sea level), whatever the Earth
+                    if (len_trim(taub_lambda_file) == 0) &
+                        call fesm_error(proc, "taub_lambda_bed = 'file' needs taub_lambda_file", who)
+                    call substitute(taub_lambda_file, ctx)
+                    call taub_set_lambda_fixed(self%tb, taub_read_lambda_bed(trim(taub_lambda_file), self%nx, self%ny))
+                    call log_msg(LOG_INFO, "kryos_ice_plastic", "taub_lambda_bed file: lambda fixed on z_lambda, "// &
+                                 to_str(count(self%tb%lam < 1.0_dp))//" cells below 1", who//": "//trim(taub_lambda_file))
+                end if
             case default
                 call fesm_error(proc, "taub_method = '"//trim(taub_method)//"' is not recognised", &
-                                who//"; use const, file or domains")
+                                who//"; use const, file, domains or coulomb")
             end select
             if (len_trim(taub_override_grp) > 0 .and. taub_method_code(taub_method) /= TAUB_M_DOMAINS) &
                 call fesm_error(proc, "taub_override needs taub_method = 'domains'", who)
@@ -1012,6 +1116,114 @@ contains
         end subroutine rd_i
 
     end subroutine group_read
+
+    subroutine footprint_set(self)
+        ! The footprint: the margins' (every mask they can give lies in it), or footprint_file's, which must
+        ! hold the margins'. The footprint enters the reference load of the globe (kryos_globe_ice: present
+        ! day inside it, the background outside) and so VILMA2's reference: the members of an ensemble that
+        ! branch from one restart must share it, whatever their margins.
+        class(plastic_ice_t), intent(inout) :: self
+
+        character(len=*), parameter :: proc = "kryos_ice_plastic::init"
+        real(dp), allocatable :: own(:,:)
+        integer :: n_out
+
+        own = margin_set_footprint(self%ms)
+        if (len_trim(self%footprint_file) == 0) then
+            self%footprint = own
+            return
+        end if
+        self%footprint = margin_footprint_read(trim(self%footprint_file), trim(self%footprint_var), self%nx, self%ny)
+        n_out = count(own > 0.5_dp .and. self%footprint < 0.5_dp)
+        if (n_out > 0) call fesm_error(proc, "the margins reach "//to_str(n_out)//" cells outside footprint_file", &
+                                       "instance "//trim(self%name)//": "//trim(self%footprint_file)// &
+                                       " must hold every slice of margin_file and of the patches")
+        call log_msg(LOG_INFO, "kryos_ice_plastic", "footprint of "//trim(self%footprint_file)//": "// &
+                     to_str(count(self%footprint > 0.5_dp))//" cells, the margins' "//to_str(count(own > 0.5_dp)), &
+                     "instance "//trim(self%name))
+    end subroutine footprint_set
+
+    subroutine margin_patches_read(self, ctx, file, var, H_min, interp, hold)
+        ! The margin chronology of the instance: margin_file (the base, everywhere) and the patches of
+        ! margin_patches, each a group of template [margin_patch] (input/kryos_defaults.nml): a chronology
+        ! (file, var, H_min; the base's margin_interp) in the cells of region_ids of a region map
+        ! (region_file, region_var), within the time range of its slices. The regions must not overlap.
+        class(plastic_ice_t), intent(inout) :: self
+        type(init_ctx_t),     intent(in)    :: ctx
+        character(len=*),     intent(in)    :: file, var
+        real(dp),             intent(in)    :: H_min
+        integer,              intent(in)    :: interp
+        logical,              intent(in)    :: hold
+
+        character(len=*), parameter :: proc = "kryos_ice_plastic::init", TPL = "margin_patch"
+        integer, parameter :: n_max = 16, nid_max = 64
+        character(len=NAME_LEN) :: groups(n_max+1), ids_s(nid_max), pvar, rvar
+        character(len=PATH_LEN) :: pfile, rfile
+        character(len=:), allocatable :: who
+        type(config_t) :: cfg
+        type(margin_t) :: mg
+        logical, allocatable :: region(:,:)
+        integer, allocatable :: ids(:)
+        real(dp) :: pH_min
+        integer  :: k, i, m, ios
+
+        call margin_init(mg, file, var, H_min, self%nx, self%ny, self%dx, self%dy, interp, hold)
+        call margin_set_init(self%ms, mg)
+
+        groups = ""
+        if (nml_has_param(ctx%par_file, ctx%instance, "margin_patches")) &
+            call nml_read(ctx%par_file, ctx%instance, "margin_patches", groups)
+        if (len_trim(groups(n_max+1)) > 0) &
+            call fesm_error(proc, "margin_patches names more than "//to_str(n_max)//" groups", "instance "//trim(self%name))
+
+        cfg%par_file = ctx%par_file
+        cfg%library  = ctx%library
+        do k = 1, n_max
+            if (len_trim(groups(k)) == 0) cycle
+            who = "instance "//trim(self%name)//": margin patch &"//trim(groups(k))
+            call config_validate(cfg, trim(groups(k)), TPL, required=[character(len=11) :: "file", "region_file", &
+                                 "region_ids"])
+            call config_read(cfg, trim(groups(k)), "file",        pfile,  TPL)
+            call config_read(cfg, trim(groups(k)), "var",         pvar,   TPL)
+            call config_read(cfg, trim(groups(k)), "H_min",       pH_min, TPL)
+            call config_read(cfg, trim(groups(k)), "region_file", rfile,  TPL)
+            call config_read(cfg, trim(groups(k)), "region_var",  rvar,   TPL)
+            ids_s = ""
+            call config_read(cfg, trim(groups(k)), "region_ids",  ids_s,  TPL)
+            allocate(ids(count(len_trim(ids_s) > 0)))
+            if (size(ids) == 0) call fesm_error(proc, "region_ids is empty", who)
+            m = 0
+            do i = 1, nid_max
+                if (len_trim(ids_s(i)) == 0) cycle
+                m = m + 1
+                read(ids_s(i), *, iostat=ios) ids(m)
+                if (ios /= 0) call fesm_error(proc, "region_ids: '"//trim(ids_s(i))//"' is not an integer", who)
+            end do
+            call substitute(pfile, ctx)
+            call substitute(rfile, ctx)
+
+            call margin_init(mg, trim(pfile), trim(pvar), pH_min, self%nx, self%ny, self%dx, self%dy, interp, .false.)
+            region = margin_region(trim(rfile), trim(rvar), ids, self%nx, self%ny)
+            call margin_set_add(self%ms, mg, region)
+            call log_msg(LOG_INFO, "kryos_ice_plastic", "margin patch &"//trim(groups(k))//": "//to_str(mg%n)// &
+                         " slices, "//to_str(mg%time(1))//" to "//to_str(mg%time(mg%n))//" yr, in "// &
+                         to_str(count(region))//" cells (region ids"//ids_list(ids)//")", who//": "//trim(pfile))
+            deallocate(ids)
+        end do
+
+    contains
+
+        function ids_list(v) result(r)
+            integer, intent(in) :: v(:)
+            character(len=:), allocatable :: r
+            integer :: j
+            r = ""
+            do j = 1, size(v)
+                r = r//" "//to_str(v(j))
+            end do
+        end function ids_list
+
+    end subroutine margin_patches_read
 
     subroutine rheology_set(self, A, n, law, beta, m, C, u0, umax, fr)
         ! The Glen rheology and the sliding law of the flux closure, from the keys

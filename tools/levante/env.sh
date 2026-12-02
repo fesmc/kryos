@@ -1,11 +1,12 @@
-# The environment of the HPC tools (tools/levante; also on AWI's albedo): sourced by every script here; the Julia tools
-# read the same variables. Any of them can be set beforehand, in the environment or in ~/.kryos.env (sourced first;
+# The environment of kryos on the HPC machines (Levante; also on AWI's albedo): sourced by setup.sh, and by the tools of
+# ice-earth-recon (its tools/env.sh), which read the same variables. Any of them can be set beforehand, in the environment or in ~/.kryos.env (sourced first;
 # another file with KRYOS_ENV_FILE). The machine (KRYOS_MACHINE: levante or albedo, from the host name) sets the
 # defaults, Levante's / albedo's:
 #
 #   KRYOS          the kryos checkout (the one this file is in)
-#   KRYOS_WORK     your writable work folder: run folders, scores, calibrations
-#                  (/work/ba1442/$USER/kryos-work / /albedo/work/user/$USER/kryos-work)
+#   KRYOS_WORK     the shared work folder of the project: run folders, scores, calibrations, writable by the project
+#                  group (/work/ba1442/kryos-work / /albedo/work/projects/p_forclima/kryos-work); never a personal folder,
+#                  so that colleagues can read and continue the work
 #   FESMDATA       the FesmData store, read-only: never write into it except with FesmData's own tools
 #                  (/work/ba1442/fesmdata / /albedo/work/projects/p_forclima/fesmdata); linked as $KRYOS/fesmdata by
 #                  setup.sh
@@ -28,8 +29,7 @@
 #   KRYOS_JULIA    the julia command (julia; with juliaup "julia +1.13" if that channel is installed)
 #
 # Model runs (kryos.x, vilma.x) go through runme from the checkout (its .runme: the links input, fesmdata, kryos_data,
-# maps into every run folder). Functions: kryos_jl <script.jl> [args]   julia with the project of tools/levante (run
-# tools/levante/setup.sh once). On albedo, git (runme needs it) is a module: loaded here when missing.
+# maps into every run folder). On albedo, git (runme needs it) is a module: loaded here when missing.
 
 _kryos_env_file=${KRYOS_ENV_FILE:-$HOME/.kryos.env}
 [ -f "$_kryos_env_file" ] && . "$_kryos_env_file"
@@ -48,15 +48,16 @@ fi
 export KRYOS_MACHINE
 case $KRYOS_MACHINE in
     albedo)
-        _store=/albedo/work/projects/p_forclima; _work=/albedo/work/user/$USER/kryos-work; _account=envi.p_forclima
+        _store=/albedo/work/projects/p_forclima; _work=$_store/kryos-work; _account=envi.p_forclima
         _part="-p smp --qos=12h"; _part_long="-p smp --qos=48h"; _queue=12h
         command -v git > /dev/null 2>&1 || module load git > /dev/null 2>&1 ;;
     levante)
-        _store=/work/ba1442; _work=/work/ba1442/$USER/kryos-work; _account=ba1442
+        _store=/work/ba1442; _work=$_store/kryos-work; _account=ba1442
         _part="-p shared"; _part_long="-p shared"; _queue=shared ;;
     *) echo "env.sh: unknown KRYOS_MACHINE '$KRYOS_MACHINE' (levante, albedo)" >&2; return 1 2> /dev/null || exit 1 ;;
 esac
 export KRYOS_WORK=${KRYOS_WORK:-$_work}
+umask 002                                # the files written by the tools and the runs: group-writable (the shared folder)
 export FESMDATA=${FESMDATA:-$_store/fesmdata}
 export FESMDATA_SOURCES=${FESMDATA_SOURCES:-$FESMDATA-sources}
 export KRYOS_DATA=${KRYOS_DATA:-$_store/kryos_data}
@@ -67,7 +68,7 @@ export VILMA2=${VILMA2:-$KRYOS/vilma2}
 export PM_DIR=${PM_DIR:-$KRYOS_WORK/paleomist}
 export PM_REF=${PM_REF:-$KRYOS_DATA/paleomist}
 if [ -z "${ACCOUNT:-}" ]; then
-    ACCOUNT=$(sed -n 's/^ *account *= *"\([^"]*\)".*/\1/p' "$KRYOS/.runme/config.toml" 2> /dev/null | head -1)
+    ACCOUNT=$( { sed -n 's/^ *account *= *"\([^"]*\)".*/\1/p' "$KRYOS/.runme/config.toml" 2> /dev/null || true; } | head -1)
     [ -n "$ACCOUNT" ] && [ "$ACCOUNT" != CHANGEME ] || ACCOUNT=$_account
 fi
 export ACCOUNT
@@ -82,7 +83,3 @@ if [ -z "${KRYOS_JULIA:-}" ]; then
     unset _ju
 fi
 export KRYOS_JULIA
-
-kryos_jl() {
-    $KRYOS_JULIA --project="$KRYOS/tools/levante" "$@"
-}

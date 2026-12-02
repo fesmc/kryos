@@ -14,8 +14,8 @@ PlasticIceSheet.jl.
 
 - **Build:** `plastic=1`. `config/common.mk` expects a sibling checkout or symlink
   `PlasticIceSheet` with `libplastic/include` (`libplastic.a` and the `.mod` files),
-  configured by configme and built with the same `openmp=` as kryos and with `lis=1` against the same LIS:
-  `make plastic-static`.
+  installed and configured by configme (`configme install kryos`); `make kryos` builds it with the same `openmp=` as
+  kryos and with `lis=1` against the same LIS.
   Without it the stub stops the run ("rebuild kryos with plastic=1"). `yelmo=0` is
   enough; with VILMA2 add `vilma=1`. See [Getting started](getting-started.md).
 - **Select:** `backend = "plastic"` in the ice instance group of a domain; the keys
@@ -25,7 +25,8 @@ PlasticIceSheet.jl.
   (the backend), [`plastic/kryos_plastic_margin.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/plastic/kryos_plastic_margin.f90)
   (the margin chronology), [`plastic/kryos_plastic_taub.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/plastic/kryos_plastic_taub.f90)
   (τ_b), [`plastic/kryos_plastic_friction.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/plastic/kryos_plastic_friction.f90)
-  (the sliding laws that follow τ_b). The three helper modules use no library and are
+  (the sliding laws that follow τ_b), [`plastic/kryos_plastic_bed.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/plastic/kryos_plastic_bed.f90)
+  (the bed factor λ of `coulomb_n` and the Coulomb law). The four helper modules use no library and are
   compiled whatever `plastic=`, so their tests run with the stub.
 - **Library API:** PlasticIceSheet
   [`docs/fortran-port.md`](https://github.com/fesmc/PlasticIceSheet/blob/main/docs/fortran-port.md).
@@ -64,7 +65,7 @@ level from SELEN on a 1-D Earth. The FesmData products used here are
 2.5 kyr slices, each reconstructed on its own (`margin_interp = "nearest"` reproduces
 that); online, kryos interpolates the margin in time and solves on the bed and sea
 level of its own Earth at every step. See
-[Reproducing Gowan et al. (2021)](experiment-gowan.md).
+[Imposed ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/imposed-ice.md) and [Online ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/online-ice.md).
 
 ## What a step does
 
@@ -132,6 +133,59 @@ to present, in `years ago`.
 
 The static export `footprint` is 1 where some slice has ice: every interpolated mask
 lies in it.
+`footprint_file` (`footprint_var`, default `"footprint"`) gives it instead, from a file
+on the instance grid (1 where the variable exceeds 0.5); the run stops if the margins reach
+outside it. The footprint enters the reference load of the globe (present-day ice inside
+it, the background outside) and with it VILMA2's reference, which a restart must match: the
+members of an ensemble that differ in their margins and branch from one restart share a
+footprint file, the union of every chronology they can draw.
+
+### Margin patches
+
+`margin_patches` names groups (template `[margin_patch]`), each a regional chronology
+that replaces `margin_file`'s in its region within its time range: `file`, `var`,
+`H_min` as `margin_file`, `margin_var`, `margin_H_min`, and the region: the cells of a
+region map (`region_file`, `region_var`, integer ids on the instance grid) whose id is
+one of `region_ids` (each id must occur in the map). At t the mask and signed distance
+are `margin_file`'s, and in the region of a patch whose slices span t (the ends
+included), the patch's (`margin_set_t` of `kryos_plastic_margin`). Each chronology
+interpolates between its own slices only (with the instance's `margin_interp`), so
+outside the patch regions, and inside them before and after a patch's slices, the
+margin is `margin_file`'s bit for bit; a patch whose first and last slices are the
+base's slices at those times hands over continuously. Regions must not overlap. The
+signed distance is discontinuous at a region's boundary by the two chronologies'
+difference there; `margin_position = "sdist"` clamps the fraction it gives. The
+footprint is `margin_file`'s, or a patch's in its region: a patch with ice where
+`margin_file` has none in any slice grows the static footprint, which changes the global
+gather (and so the run) from the start, before the patch's time range.
+
+```
+&ice_nor
+    ...
+    margin_patches = "margin_grl"
+/
+&margin_grl
+    file        = "/albedo/work/projects/p_forclima/kryos-work/margins/NH-32KM/NH-32KM_IceHistory-PaleoGrIS-patch.nc"
+    var         = "f_ice"
+    H_min       = 0.5
+    region_file = "kryos_data/plastic/{grid_name}_taub_regions_v2.nc"
+    region_var  = "region"
+    region_ids  = "2"
+/
+```
+
+`ice-earth-recon/tools/margin_patch.jl <product> <var> <region ids> <t0> <t1> <out>` writes a
+patch from a dated margin product of FesmData (IceHistory): PaleoMIST's slices (or its
+interpolated mask) at t0 and t1, so that the patch hands over to the base continuously at
+both ends, and the product's slices strictly between them, in the given regions of the
+maps v2 (outside them, PaleoMIST's), with a seam band of 2 cells (the larger of both) at
+the regions' boundary with other ice. Products: slices `f_ice(xc, yc, time)` on NH-32KM
+(`IceHistory-Dalton2020`, North America, 22.1-0.91 ka; `IceHistory-DATED1`, Eurasia,
+25-10 ka every 1 kyr, `f_ice` most-credible, `f_ice_min`, `f_ice_max`), or PaleoGrIS's
+ages of deglaciation on GRL-PAL-1KM (one slice per isochrone). Greenland from PaleoGrIS
+1.0 (Leger et al. 2024), the patch above (its isochrones 13.5 to 6.75 ka between
+PaleoMIST's 15 and 5 ka slices, region 2):
+`margin_patch.jl $FESMDATA/GreenlandPaleo/GRL-PAL-1KM/GRL-PAL-1KM_IceHistory-PaleoGrIS.nc age_deglac 2 15000 5000 <out>`.
 
 ## Basal shear stress
 
@@ -139,7 +193,8 @@ lies in it.
 
 - `"const"`: `taub_const` [Pa] everywhere;
 - `"file"`: the static field `taub_var` (x, y) [Pa] of `taub_file`;
-- `"domains"`: Gowan's domain map, below.
+- `"domains"`: Gowan's domain map, below;
+- `"coulomb"`: the Coulomb yield law, below (`mode = "surface"`).
 
 ### Gowan's domains
 
@@ -177,19 +232,92 @@ its scale group. `taub_default` is scaled by neither.
 
 | Key | File | What |
 |---|---|---|
-| `taub_domain_factor_file` | dimension `domain`: `domain_id(domain)`, `log_factor(domain)` (natural log $u_d$) | a factor per domain, constant in time: the present-day fit (Stage 1, `tests/plastic_taub_fit.f90`, written by `tools/levante/plastic_taub_fit_report.jl` as `taub_domain_factor.nc`; released as `$KRYOS_DATA/plastic/taub_domain_factor_v2.nc`, `_v3.nc`). An id of the product missing from the file keeps factor 1; an id of the file without τ_b stops unless its log_factor is 0. |
-| `taub_scale_file` | dimensions `domain`, `scale_group`, `node`: `domain_id(domain)`, `group(domain)` (1 to the number of groups, 0 = unscaled), `time(node)` (any order, units as the margin's), `log_factor(scale_group, node)` ($v_g$) | multipliers per scale group, time dependent: the calibration (`tools/levante/plastic_taub_scale.jl`, `plastic_esmda.jl`; the v2 posterior mean: `$KRYOS_DATA/plastic/taub_scale_esmda_v2_posterior.nc`). $v_g$ is linear in time between the nodes and held outside them. An id of the product missing from the file is unscaled; an id of the file with a group but no τ_b stops. |
+| `taub_domain_factor_file` | dimension `domain`: `domain_id(domain)`, `log_factor(domain)` (natural log $u_d$) | a factor per domain, constant in time: the present-day fit (Stage 1, `tests/plastic_taub_fit.f90`, written by `ice-earth-recon/tools/plastic_taub_fit_report.jl` as `taub_domain_factor.nc`; released as `$KRYOS_DATA/plastic/taub_domain_factor_v2.nc`, `_v3.nc`). An id of the product missing from the file keeps factor 1; an id of the file without τ_b stops unless its log_factor is 0. |
+| `taub_scale_file` | dimensions `domain`, `scale_group`, `node`: `domain_id(domain)`, `group(domain)` (1 to the number of groups, 0 = unscaled), `time(node)` (any order, units as the margin's), `log_factor(scale_group, node)` ($v_g$) | multipliers per scale group, time dependent: the parameters of a weighted-ensemble member (`ice-earth-recon/tools/plastic_taub_scale.jl`, written by `plastic_ensemble.jl` as `<ensemble>/iter_01/scale/mNNN.nc`). $v_g$ is linear in time between the nodes and held outside them. An id of the product missing from the file is unscaled; an id of the file with a group but no τ_b stops. |
 
-Stage 1 fits one factor per domain to today's ice thickness of the hub (a cold solve
-at 0 ka on PaleoMIST's 0 ka margin, Levenberg-Marquardt with a smoothness penalty
-across domain boundaries); the scale groups (Laurentide, Greenland, Eurasia,
-Antarctica) are calibrated with VILMA2 in the loop against GAPSLIP sea-level data by
-ES-MDA. See [Calibration and ensembles](experiment-calibration.md). A file of zeros
-gives the unscaled τ_b bit for bit, and so does leaving the key out.
+A file of zeros gives the unscaled τ_b bit for bit, and so does leaving the key out.
+This page is the reference for how τ_b is composed; the other pages link here.
+
+**The present-day factors (Stage 1)** are fitted offline by `tests/plastic_taub_fit.f90`
+to today's ice thickness of the topography hub: the backend at t = 0 on the history's
+0 ka margin and the hub's bed (z_sl = 0), τ_b = Gowan's 0 ka value × e^{u_d}, a cold
+solve. The misfit is χ²(u) = Σ ((H(u) − H_obs)/σ)² over the grounded ice cells of the
+margin, σ = max(`sigma_min`, `sigma_rel` H_obs) (50 m, 0.1), plus λ Σ w (u_d − u_d')²
+over adjacent free domains (w the length of their shared boundary). It is minimised by
+Levenberg-Marquardt (|u| ≤ `u_max` = 2.3: factors 0.1-10) for a list of λ; the report
+`plastic_taub_fit_report.jl` picks λ per grid (the largest with χ²/n ≤ 1, else the
+corner of the L-curve). Released: `taub_domain_factor_v3.nc` (NH-32KM, ANT-16KM,
+PAT-PAL-8KM), the file of the par files and the ensembles. How to run it:
+[Ensembles, Stage 1](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/ensembles.md#stage-1-the-present-day-factors).
+
+**The multipliers** are the parameters of the weighted ensembles: one log factor per
+scale group (Laurentide, Greenland, Fennoscandia, Barents-Kara, British-Irish, West
+and East Antarctica, Patagonia) and time node, sampled from a prior and weighted by
+the sea-level data ([Our ice: the τ_b ensembles](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/ice-ensembles.md)). The
+ES-MDA calibrations that first set them (v1, v2) are retired.
+
+### Coulomb yield law
+
+With `taub_method = "coulomb"` τ_b is not given but follows from the geometry (Robinson
+et al. 2020, as in Yelmo):
+
+$$
+\tau_b = c_f \, \lambda(z_b - z_{sl}) \, N_\mathrm{eff}, \quad
+N = \rho_i g H \max\!\left[\left(1 - \frac{H_f}{H}\right)^{p}, \delta\right], \quad
+\frac{1}{N_\mathrm{eff}} = \frac{1}{N} + \frac{1}{\rho_i g H_N},
+$$
+
+N the effective pressure of Leguy et al. (2014) (H_f = (ρ_w/ρ_i) max(0, z_sl − z_b), the
+bracket 0 at or below flotation) with the floor δ = `taub_delta` (default 0.05) of the
+overburden, capped smoothly at ρ_i g `taub_HN`, and λ linear from
+`taub_lam_min` at a bed `taub_zb0` or more below sea level to 1 at `taub_zb1` or higher
+(`kryos_plastic_bed`, the same λ as `coulomb_n`). λ is geology, N (through H_f) the ocean
+connection. With `taub_lambda_bed = "file"` (default) λ is a fixed field of the bed
+`z_lambda` (x, y) of `taub_lambda_file` (default
+`kryos_data/plastic/{grid_name}_lambda_bed.nc`), relative to present sea level, read at init and
+held in time: one field per grid, the same for every Earth and for the calibration programs
+(`tests/plastic_coulomb_{calib,scan,pd}.f90`, `lambda_file`, the same reader). The files of
+`ice-earth-recon/tools/plastic_lambda_bed.jl` hold the present-day bed relaxed by local isostasy,
+z_b + (ρ_i/ρ_m) H_ice (ρ_m = 3300 kg m⁻³) of the FesmData topography (GEBCO 2026; Antarctica
+BedMachine v4), so that the isostatically depressed interior beds of today's ice sheets do not
+read as marine. `"relaxed"` computes that field from the run's own reference topography,
+z_b,ref + (ρ_i/ρ_m) H_ice,pd: with a refcorr reference topography (+ r of the Earth) λ then
+depends on the Earth (over Hudson Bay r is +150 to +264 m on E1D-ES1-E117, which hardens a bed
+the calibration on GEBCO saw as soft; the runs up to C5b). `"current"` takes the bed and sea
+level of each solve. In the plastic equation this is
+a slope, |∇z_s| = c_f λ N_eff/(ρ_i g H): the constant c_f λ where H ≪ H_N on land (a wedge),
+c_f λ δ H_N/(δ H + H_N) at flotation, and for H ≫ H_N the Nye profile of τ_b = c_f λ ρ_i g H_N.
+
+The floor makes the solve well posed. Without it (N = 0 at flotation) the slope vanishes at
+flotation, and a marine trough whose flotation surface rises inland (Weddell, Ross) can sit
+wholly at flotation or grounded above it: the discrete problem has several solutions, and
+which one the sweep reaches flips on decimetre changes of the bed. Coupled to VILMA2 (the
+elastic and geoid response to the change) the Antarctic mass then jumped by up to
+1.5 × 10⁶ Gt per 100-yr step, alternating between the two states. With δ > 0 every grounded
+cell has a positive slope, the solution is unique and continuous in the bed and sea level
+(the library's uniqueness argument, PlasticIceSheet docs/fortran-port.md); δ = 0.05 removed
+the jumps (max |ΔM| 2.5 × 10⁵ Gt, no alternation), δ = 0.02 did not. Nothing depends on
+time explicitly. The backend computes μ = c_f λ on the bed and sea level of each solve and
+calls the library's `plastic_solve_coulomb` (mode `"surface"` only), which returns τ_b
+(output `tau_b`; `taub_mu` is μ).
+
+c_f is one value per **region** (ice sheet), constant in time: `taub_region_file` is a map
+`region` (x, y) of region ids (0 = none; a cell of the ice mask without a region stops the
+run), `taub_cf_file` has `region_id(region)`, `log_cf(region)` (natural log; an id not on the
+grid is allowed, a region of the map without c_f stops). The maps
+`$KRYOS_DATA/plastic/{grid_name}_taub_regions_v2.nc` (NH-32KM, ANT-16KM, PAT-PAL-8KM; written by
+`ice-earth-recon/tools/plastic_cf_regions.jl`, which also writes c_f files) have 1 Laurentide (North
+America with the Cordillera and Innuitian), 2 Greenland, 3 Fennoscandia (with the
+British-Irish ice), 4 Antarctica, 5 Patagonia, 6 BarentsKara (the Barents and Kara seas with
+their islands), from the geography of Gowan's domains (no τ_b of the product): whole domains,
+Greenland and BarentsKara by the majority of their cells in REGIONS codes; the cells off the
+domains take the nearest region, so that v2 covers the grid (any margin chronology). v1
+(`{grid_name}_taub_regions.nc`, the runs C1, C2) has 1-5 with all of Eurasia as region 3. `taub_smooth_km`
+smooths μ. The keys of `"domains"` (override, factors, scale groups) do not apply.
 
 ### Smoothing
 
-`taub_smooth_km` (default 50; `drive = "taub"`, any method): τ_b at t, after the
+`taub_smooth_km` (default 50; `drive = "taub"`, any method; `"coulomb"`: μ): τ_b at t, after the
 factors, is replaced on the cells with τ_b > 0 by its Gaussian mean over those cells
 (sd `taub_smooth_km`, within 3 sd; a normalised convolution), for the solve and the
 flow closure alike. The steps between domains become ramps of a few sd (the ice
@@ -230,7 +358,7 @@ The keys of the library's `plastic_par_t`, passed through:
 | `M_ice` | ρ_i Σ H dx dy [Gt] |
 | `z_bed_ref`, `H_ice_pd` | static: the domain's reference bed and present-day ice |
 | `H_ice_ref` | the present-day ice (`H_ice_pd`), put with the geometry at every update |
-| `footprint` | static: 1 where some margin slice has ice |
+| `footprint` | static: 1 where some margin slice has ice (a patch's slice in its region) |
 | `ux_s`, `uy_s`, `smb_tot`, `cmb_tot` | with `mass_balance = "implied"` or `"inverted"`: the surface velocity of the closure; smb and cmb summed over the grid [Gt yr-1] |
 
 `H_ice_ref` is not the ice the backend produces but a fixed reference: today's ice of
@@ -264,6 +392,7 @@ holds the state of the last solve and its inputs:
 | `sdist` | m | signed distance to the margin (positive inside) |
 | `tau_b` | Pa | basal shear stress |
 | `taub_domain` | 1 | τ_b domain (0 = none) |
+| `taub_region`, `taub_mu` | 1 | `"coulomb"`: the region of c_f, μ = c_f λ |
 | `div_q`, `q_land`, `q_marine` | m yr-1 | `"implied"`, `"inverted"`: flux divergence and the outflow through the margin faces to land and to the ocean (ice equivalent) |
 | `u_inv`, `u_law` | m yr-1 | `"inverted"`: the speed of the inversion and of the flow law |
 | `converged`, `n_outer_used`, `stress_res_median`, `stress_res_max` | | 0-D: convergence and the stress residual \|ρ_i g H \|∇z_s\| − τ_b\| / τ_b over the ice (1 at the first ice cell by construction) |
@@ -302,7 +431,7 @@ margin cells and to the ocean calved; `mb_smooth_km` smooths it conservatively.
 `mass_balance = "inverted"` (`drive = "taub"`) inverts jointly for the speed and the
 mass balance against the closure's speed and the imported `smb` as the prior (e.g.
 from [smb_simple](backend-smb-simple.md)), with the `inv_*` keys. Both are in
-development: see [Implied mass balance](experiment-implied-mb.md).
+development: see [Implied mass balance](implied-mb.md).
 
 ## Keys
 
@@ -322,7 +451,9 @@ the core keys of `[instance]` (`backend`, `grid`, `dt`, `out_2D`, ...).
 | `margin_interp` | `"sdist"` | `"sdist"`, `"nearest"` |
 | `margin_extrapolate` | `"error"` | `"error"`, `"hold"` |
 | `margin_position` | `"sdist"` | `"sdist"`, `"face"`, `"centre"` |
-| `taub_method` | `"const"` | `"const"`, `"file"`, `"domains"` |
+| `margin_patches` | `""` | groups of regional chronologies (template `[margin_patch]`: `file`, `var`, `H_min`, `region_file`, `region_var`, `region_ids`) |
+| `footprint_file`, `footprint_var` | `""`, `"footprint"` | the footprint from a file (must hold the margins'); `""`: the margins' |
+| `taub_method` | `"const"` | `"const"`, `"file"`, `"domains"`, `"coulomb"` |
 | `taub_const` | 0.0 | [Pa] `"const"` (> 0) |
 | `taub_file`, `taub_var` | `""`, `"taub"` | `"file"` |
 | `taub_domain_file` | `""` | `"domains"`: the product |
@@ -331,7 +462,13 @@ the core keys of `[instance]` (`backend`, `grid`, `dt`, `out_2D`, ...).
 | `taub_default` | 0.0 | [Pa] `"domains"`: cells without a domain (0: none) |
 | `taub_domain_factor_file` | `""` | `"domains"`: factor per domain (Stage 1) |
 | `taub_scale_file` | `""` | `"domains"`: multipliers per scale group |
-| `taub_smooth_km` | 50.0 | [km] Gaussian sd of the τ_b smoothing; 0 = none |
+| `taub_smooth_km` | 50.0 | [km] Gaussian sd of the τ_b smoothing (`"coulomb"`: of μ); 0 = none |
+| `taub_region_file`, `taub_cf_file` | `""`, `""` | `"coulomb"`: the region map, c_f per region |
+| `taub_HN`, `taub_p` | 0.0, 1.0 | `"coulomb"`: [m] cap of N (required, > 0); exponent of N in [0, 1] |
+| `taub_delta` | 0.05 | `"coulomb"`: floor of N as a fraction of the overburden ρ_i g H, in (0, 1] |
+| `taub_lam_min`, `taub_zb0`, `taub_zb1` | 1.0, -300.0, 200.0 | `"coulomb"`: λ (1 = no bed dependence) |
+| `taub_lambda_bed` | `"file"` | `"coulomb"`: the bed of λ, `"file"` (fixed, `taub_lambda_file`), `"relaxed"` (fixed, the reference topography: Earth-dependent) or `"current"` |
+| `taub_lambda_file` | `"kryos_data/plastic/{grid_name}_lambda_bed.nc"` | `"coulomb"`, `"file"`: `z_lambda` (x, y) [m] ({domain}, {grid_name}) |
 | `rheo_A`, `rheo_n` | 0.0, 3.0 | Glen rate factor [Pa-n yr-1] (0: no closure), exponent |
 | `slide_law` | `"none"` | see [Flow closure](#flow-closure) |
 | `slide_beta`, `slide_m` | 0.0, 1.0 | linear, weertman coefficient; stress exponent |
@@ -375,13 +512,3 @@ at their defaults left out here):
 
 The clock of these runs steps 100 yr from -80 ka to 0 (one plastic solve and one
 VILMA2 step per 100 yr). On NH-32KM a `"surface"` solve takes about 10 ms.
-
-## Status
-
-With the `f_ice > 0.5` margin, `margin_position = "sdist"` and Gowan's τ_b, the NH ice
-of the offline check (each slice on PaleoMIST's own bed) is 7-10 % larger in volume
-than PaleoMIST; most of the remainder is the grid resolution (32 km against Gowan's
-5 km). With the Stage 1 factors the present-day volume per region is within about 1 %
-of the observations. Details: [Reproducing Gowan et al. (2021)](experiment-gowan.md),
-[Calibration and ensembles](experiment-calibration.md).
-These numbers are from runs before the default `taub_smooth_km = 50` (unsmoothed tau_b, 2026-11-09).

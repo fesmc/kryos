@@ -222,8 +222,16 @@
     margin_position    = "sdist"               ! the margin within the cells (library margin_frac): "sdist" (from the
                                                ! interpolated signed distance: the faces at the slices, moving between
                                                ! them) | "face" | "centre" (the ice-free cell centre, PlasticIceSheet.jl)
+    margin_patches     = ""                    ! regional chronologies in place of margin_file's: groups of template
+                                               ! [margin_patch], e.g. "margin_grl" ("" = none; regions must not overlap)
+    footprint_file     = ""                    ! the footprint (static export: the cells the instance owns in the globe's
+                                               ! reference load) from a file, {domain}, {grid_name} replaced; it must hold
+                                               ! the margins' ("" = the margins': where some slice has ice). For members
+                                               ! of an ensemble that branch from one restart (one VILMA2 reference)
+    footprint_var      = "footprint"           ! its variable: 1 (> 0.5) in the footprint
     ! tau_b (drive = "taub")
-    taub_method        = "const"               ! "const" | "file" | "domains"
+    taub_method        = "const"               ! "const" | "file" | "domains" | "coulomb" (the Coulomb yield law
+                                               ! tau_b = c_f lambda N_eff, solved with the geometry; mode "surface")
     taub_const         = 0.0                   ! [Pa] "const": the value (> 0)
     taub_file          = ""                    ! "file": a static field (x, y) on the instance grid ({domain}, {grid_name})
     taub_var           = "taub"                ! "file": its variable
@@ -241,11 +249,32 @@
                                                ! groups (domain_id, log_factor; the present-day fit,
                                                ! tests/plastic_taub_fit.f90; {domain}, {grid_name}); "" = none
     taub_scale_file    = ""                    ! "domains": multipliers of tau_b per scale group, time dependent (the
-                                               ! calibration, tools/levante/plastic_esmda.jl; {domain}, {grid_name});
+                                               ! calibration, ice-earth-recon/tools/plastic_esmda.jl; {domain}, {grid_name});
                                                ! "" = none
     taub_smooth_km     = 50.0                  ! [km] drive = "taub": Gaussian sd of the smoothing of tau_b (after the
                                                ! factors) over the cells with tau_b > 0, for the solve and the
-                                               ! closure alike; 0 = none
+                                               ! closure alike ("coulomb": of mu = c_f lambda); 0 = none
+    taub_region_file   = ""                    ! "coulomb": the region map (region (x, y), 0 = none; written by
+                                               ! ice-earth-recon/tools/plastic_cf_regions.jl; {domain}, {grid_name})
+    taub_cf_file       = ""                    ! "coulomb": c_f per region, constant in time (region_id, log_cf: natural
+                                               ! log; {domain}, {grid_name})
+    taub_HN            = 0.0                   ! [m] "coulomb": the cap of N, N_max = rho_i g taub_HN (1/N_eff = 1/N +
+                                               ! 1/N_max); required (> 0)
+    taub_p             = 1.0                   ! "coulomb": N = rho_i g H max((1 - H_f/H)^taub_p, taub_delta) (Leguy et al.
+                                               ! 2014, with a floor), in [0, 1]
+    taub_delta         = 0.05                  ! "coulomb": floor of N, a fraction of the overburden rho_i g H, in (0, 1]
+                                               ! (> 0: a grounded slope everywhere, the solution unique and continuous
+                                               ! in the bed and sea level; 0.02 too small for the coupled runs)
+    taub_lam_min       = 1.0                   ! "coulomb": lambda at a bed taub_zb0 or lower (1 = no bed dependence)
+    taub_zb0           = -300.0                ! [m] "coulomb": bed above sea level (z_bed - z_sl) of taub_lam_min
+    taub_zb1           = 200.0                 ! [m] "coulomb": of lambda = 1 (linear between)
+    taub_lambda_bed    = "file"                ! "coulomb": the bed of lambda: "file" (fixed in time: z_lambda of
+                                               ! taub_lambda_file, relative to present sea level; the same for every
+                                               ! Earth and the calibration) | "relaxed" (fixed in time: the reference bed
+                                               ! + (rho_i/3300) H_ice_pd; depends on the Earth through a refcorr
+                                               ! reference topography) | "current" (the bed and sea level of each solve)
+    taub_lambda_file   = "kryos_data/plastic/{grid_name}_lambda_bed.nc"   ! "coulomb", taub_lambda_bed = "file": z_lambda
+                                               ! (x, y) [m] (ice-earth-recon/tools/plastic_lambda_bed.jl; {domain}, {grid_name})
     ! rheology and sliding (drive = "smb"; mass_balance = "implied")
     rheo_A             = 0.0                   ! [Pa-n yr-1] Glen rate factor; 0 = no velocity
     rheo_n             = 3.0                   ! Glen exponent
@@ -282,6 +311,21 @@
     inv_sigma_cold     = 10.0                  ! [kg m-2 yr-1] inverted: the scale of that penalty
     inv_n_iter         = 50                    ! inverted: Gauss-Newton steps at most
     out_plastic        = "none"                ! schedule of <instance>_plastic.nc (state, mask, sdist, tau_b, ...)
+/
+
+&margin_patch
+    ! A regional margin chronology of the ice backend `plastic` (margin_patches; docs/backend-plastic.md): in the cells of
+    ! region_ids, within the time range of its slices, its mask and signed distance replace those of margin_file
+    ! (interpolated between its own slices, with the instance's margin_interp); elsewhere and at other times margin_file's.
+    file        = ""                           ! required; {domain}, {grid_name} replaced; slices (x, y, time) on the
+                                               ! instance grid, time as margin_file's
+    var         = "f_ice"                      ! the variable (as margin_var)
+    H_min       = 0.5                          ! ice where it exceeds this (as margin_H_min)
+    region_file = ""                           ! required; {domain}, {grid_name} replaced; a region map on the instance grid,
+                                               ! e.g. "kryos_data/plastic/{grid_name}_taub_regions_v2.nc"
+    region_var  = "region"                     ! its variable (integer ids)
+    region_ids  = ""                           ! required; the ids of the patch's region, e.g. "2" (v2 maps: Greenland), or
+                                               ! "2" "5"; each must occur in the map
 /
 &climate_snapshots
     snapshots = "snapshots"

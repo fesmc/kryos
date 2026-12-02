@@ -16,6 +16,7 @@ module kryos_geo_vilma2
     use fesm_log,        only: LOG_INFO, log_msg, fesm_error, to_str
     use fesm_fields,     only: fields_get, fields_put
     use nml,             only: nml_read, nml_has_param
+    use phys_constants,  only: phys_const_isset
     use ncio,            only: nc_open, nc_write, nc_close
     use variable_io,     only: var_io_type, var_io_write
     use kryos_outfile,   only: outfile_dims_lonlat, outfile_open, outfile_row, outfile_table_file
@@ -138,7 +139,7 @@ contains
         class(vilma_earth_t), intent(inout) :: self
         type(init_ctx_t),     intent(in)    :: ctx
 
-        real(dp) :: rho_ice0, rho_w0
+        real(dp) :: rho_ice0, rho_w0, rho_sw0
 
         associate (p => self%se%par)
             if (trim(p%solver) /= "v2") then
@@ -151,12 +152,21 @@ contains
                                 "` must be false", "instance "//trim(self%name)// &
                                 ": the host terms need a migrating coastline")
             end if
+            ! the run's densities: ice, melt water (fresh: the volume a melt adds to the ocean) and sea
+            ! water (flotation, the ocean load), VILMA2's rho_ice, rho_water, rho_seawater (vilma_sle)
+            if (.not. phys_const_isset(ctx%cnst%rho_w)) then
+                call fesm_error("kryos_geo_vilma2::init", "the run's constants lack rho_w (melt water)", &
+                                "instance "//trim(self%name))
+            end if
             rho_ice0 = p%rho_ice
             rho_w0   = p%rho_water
-            p%rho_ice   = ctx%cnst%rho_ice
-            p%rho_water = ctx%cnst%rho_sw
+            rho_sw0  = p%rho_seawater
+            p%rho_ice      = ctx%cnst%rho_ice
+            p%rho_water    = ctx%cnst%rho_w
+            p%rho_seawater = ctx%cnst%rho_sw
             call log_msg(LOG_INFO, "kryos_geo_vilma2", "densities from the run: rho_ice "//to_str(rho_ice0)//" -> "// &
-                         to_str(p%rho_ice)//", rho_water "//to_str(rho_w0)//" -> "//to_str(p%rho_water)//" kg m-3", &
+                         to_str(p%rho_ice)//", rho_water "//to_str(rho_w0)//" -> "//to_str(p%rho_water)// &
+                         ", rho_seawater "//to_str(rho_sw0)//" -> "//to_str(p%rho_seawater)//" kg m-3", &
                          "instance "//trim(self%name))
         end associate
     end subroutine params_check
@@ -394,8 +404,9 @@ contains
     subroutine earth_write_output_(self, file, t, stream, init)
         ! Streams 2D and 1D: the default writer (the exports on lon, lat; rounded by the table `geo`). `gia`: the global
         ! ice field VILMA2 got (the host imports, table `geo-vilma2`). `vilma`: VILMA2's own diagnostics file
-        ! (vilma_write_step, rounded by its own table; the ice, sea level, bed, ocean function and the
-        ! scalar series: not the viscoelastic memory). h_ice is the load of the solve (with the host terms of
+        ! (vilma_write_step, rounded by its own table; the ice, sea level, bed, the bed's rate over the last update
+        ! dz_bed_rate [m/yr], ocean function and the scalar series, the polar motion rot_m_re, rot_m_im when the rotation
+        ! solver runs: not the viscoelastic memory). h_ice is the load of the solve (with the host terms of
         ! the plastic or Yelmo instances: I_g + (1 - w) h_ice_ext), h_ice_ext the external ice of the 1 - w part.
         class(vilma_earth_t), intent(inout) :: self
         character(len=*),     intent(in)    :: file, stream
@@ -403,8 +414,11 @@ contains
         logical,              intent(in)    :: init
 
         character(len=*), parameter :: DIMS_LL(3) = [character(len=32) :: "lon", "lat", "time"]
-        character(len=*), parameter :: VARS_VILMA(13) = [character(len=12) :: "h_ice", "h_ice_ext", "rsl", "z_bed", "C_ocean", &
-            "dz_bed", "dz_ss", "bsl", "dphi", "bsl_ive", "bsl_ive_host", "fill_int", "fill_int_own"]
+        character(len=*), parameter :: VARS_VILMA(14) = [character(len=12) :: "h_ice", "h_ice_ext", "rsl", "z_bed", "C_ocean", &
+            "dz_bed", "dz_bed_rate", "dz_ss", "bsl", "dphi", "bsl_ive", "bsl_ive_host", "fill_int", "fill_int_own"]
+        ! the polar motion m = m1 + i m2 [rad] (the true polar wander of the scores): only when VILMA2's rotation solver runs
+        ! (l_rotation), else VILMA2 would write a zero it did not compute (vilma_drive's rule)
+        character(len=*), parameter :: VARS_ROT(2) = [character(len=12) :: "rot_m_re", "rot_m_im"]
         type(var_io_type) :: row
         real(dp), allocatable :: a(:,:)
         integer :: hs(5), i, ncid, n
@@ -434,7 +448,11 @@ contains
             call nc_close(ncid)
         case ("vilma")
             call require_built(self, "write_output")
-            call vilma_write_step(self%se, file, t, nms=VARS_VILMA, init=init)
+            if (self%se%rotation%enabled) then
+                call vilma_write_step(self%se, file, t, nms=[VARS_VILMA, VARS_ROT], init=init)
+            else
+                call vilma_write_step(self%se, file, t, nms=VARS_VILMA, init=init)
+            end if
         case default
             call component_write_output(self, file, t, stream, init)
         end select

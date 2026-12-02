@@ -2,20 +2,31 @@
 title: "Getting started"
 ---
 
-From an empty folder on DKRZ Levante to a run of the plastic ice sheet (ice backend `plastic`, the Fortran
+From an empty folder on an HPC machine to a run of the plastic ice sheet (ice backend `plastic`, the Fortran
 library [PlasticIceSheet](https://github.com/fesmc/PlasticIceSheet)) coupled to the global VILMA2 Earth (geo
-backend `vilma2`). Everything here runs on Levante: builds, tests, runs and analysis. The data paths are those of
-project `ba1442`.
+backend `vilma2`). Two machines are set up the same way: DKRZ Levante (project `ba1442`) and AWI's albedo (project
+`p_forclima`). Builds, tests, runs and analysis all run there, not on a laptop. The glacial-cycle runs of 2026-11 are on
+albedo. Status as of 2026-11-16.
 
 - **Program:** `kryos.x`, built with `make kryos plastic=1 vilma=1 yelmo=0`.
 - **Config:** a par file of [par/](https://github.com/fesmc/kryos/tree/main/par), e.g.
   `par/kryos_North_plastic_vilma2_b1.nml` (see [Par files](reference-par-files.md)).
-- **Data:** FesmData products under `/work/ba1442/fesmdata` (read-only), kryos-made inputs under
-  `/work/ba1442/kryos_data`.
+- **Data and work folders** (the defaults of `tools/levante/env.sh`, [below](#the-hpc-tools)):
+
+| | Levante | albedo |
+|---|---|---|
+| FesmData (read-only) | `/work/ba1442/fesmdata` | `/albedo/work/projects/p_forclima/fesmdata` |
+| kryos reference data (read-only) | `/work/ba1442/kryos_data` | `/albedo/work/projects/p_forclima/kryos_data` (a copy of Levante's) |
+| the project's shared work folder `KRYOS_WORK` | `/work/ba1442/kryos-work` | `/albedo/work/projects/p_forclima/kryos-work` |
+| Slurm account | `ba1442` | `envi.p_forclima` |
+| jobs at a time | 30 (queued and running) | at most 50 of your own |
+
+Runs, scores and calibrations go in `KRYOS_WORK`, the project's shared folder, never in a personal folder, so that
+colleagues can read and continue the work.
 
 ## Environment
 
-Load the modules in every shell that builds (e.g. in `~/.bashrc`; they are not Levante's defaults):
+**Levante.** Load the modules in every shell that builds (e.g. in `~/.bashrc`; they are not Levante's defaults):
 
 ```bash
 export MODULEPATH=/sw/spack-workplace/spack-0.20.1/modules:$MODULEPATH
@@ -24,153 +35,92 @@ module load intel-oneapi-compilers/2023.2.1-gcc-11.2.0 \
     python3/2023.01-gcc-11.2.0 git/2.43.7-gcc-11.2.0
 ```
 
-configme's machine file `dkrz_levante` hardcodes the matching netCDF prefixes (checked 2026-11-10). The
-production compiler is Intel `ifx` (configme machine `dkrz_levante`, compiler `ifx`).
-
-configme writes the Makefiles; install it once, from its `fortdeps` branch (its `main` has no kryos package):
+**albedo.** git is a module (`module load git`; `env.sh` loads it). Build with the Intel compiler 2024.0.0, not 2024.1.0:
+2024.1 miscompiles (an inlined function result passed as an argument loses a `WHERE`; it broke `test_geo_vilma2`), and
+`-Ofast` breaks the round-off conservation of `test_globe_ice`. Swap the module, clean, and build with value-safe flags,
+then submit from that environment:
 
 ```bash
-pip install git+https://github.com/fesmc/configme@fortdeps
+module swap intel-oneapi-compilers intel-oneapi-compilers/2024.0.0
+make cleanall plastic=1 vilma=1 yelmo=0
+make kryos plastic=1 vilma=1 yelmo=0 DFLAGS_NODEBUG="-O2 -fp-model precise -march=znver2 -traceback"
+```
+
+`DFLAGS_NODEBUG` on the command line reaches every Fortran package: `make kryos` builds fesm-utils, VILMA2 and
+PlasticIceSheet with `$(MAKE) -C`, which passes command-line variables on, and each of them compiles with
+`DFLAGS = $(DFLAGS_NODEBUG)`. It overrides the value-safe flag that `config/common.mk` appends, so give
+`-fp-model precise` yourself, as above. `cleanall` is needed after a compiler or flag change: a package whose objects
+are up to date is not rebuilt. The external libraries of fesm-utils (LIS, FFTW, SHTns) keep their configure flags.
+
+Run `make check` after every rebuild; never run production from a 2024.1 or `-Ofast` build.
+
+## Install
+
+[configme](https://github.com/fesmc/configme) clones kryos and its dependencies, writes their Makefiles for the
+machine and compiler, and builds the dependency libraries. Install it once:
+
+```bash
+pip install git+https://github.com/fesmc/configme
 export PATH="${PATH}:${HOME}/.local/bin"      # if `configme` is not found
 ```
 
-## The code
-
-The dependencies are checkouts, or symlinks to checkouts, at the kryos root (the slots are gitignored). The pins are in
-[.configme/manifest.toml](https://github.com/fesmc/kryos/blob/main/.configme/manifest.toml):
-
-| Checkout | Repository | Ref | Needed for |
-|---|---|---|---|
-| `kryos` | [fesmc/kryos](https://github.com/fesmc/kryos) | `main` | everything |
-| `fesm-utils` | [fesmc/fesm-utils](https://github.com/fesmc/fesm-utils) | `phase0-kryos` | always (ncio, grids, coupler, htopo; LIS, FFTW, SHTns) |
-| `vilma2` | [fesmc/vilma2](https://github.com/fesmc/vilma2) | `main` | `vilma=1`; and `make check` in any build (two `input/` copies come from it) |
-| `PlasticIceSheet` | [fesmc/PlasticIceSheet](https://github.com/fesmc/PlasticIceSheet) | `main` | `plastic=1` |
-| `yelmo` | [fesmc/yelmo](https://github.com/fesmc/yelmo) | `stable` | `yelmo=1`; and `make check` (the Yelmo copies in `input/`) |
-| `FastIsostasy` | [palma-ice/FastIsostasy](https://github.com/palma-ice/FastIsostasy) | `stable` | `fastisostasy=1` (default on) |
-| `chion` | [fesmc/chion](https://github.com/fesmc/chion) | `stable` | `chion=1` (default on) |
-| `insol` | [fesmc/insol](https://github.com/fesmc/insol) | `stable` | always (the forcing's orbit, chion's insolation) |
-
-FastHydrology, elsa and tracer live inside the yelmo checkout.
-
-Clone kryos and its dependencies at the refs of the table (`https://github.com/...` without a GitHub SSH key):
+Then install kryos (into `./kryos`) and build it:
 
 ```bash
 cd ~/models
-git clone git@github.com:fesmc/kryos.git
+configme install kryos -m dkrz_levante -c ifx --build-deps      # albedo: -m awi_albedo
 cd kryos
-git clone -b phase0-kryos git@github.com:fesmc/fesm-utils.git
-git clone git@github.com:fesmc/vilma2.git
-git clone git@github.com:fesmc/PlasticIceSheet.git
-git clone -b stable git@github.com:fesmc/yelmo.git
-git clone -b stable git@github.com:palma-ice/FastIsostasy.git
-git clone -b stable git@github.com:fesmc/chion.git
-git clone -b stable git@github.com:fesmc/insol.git
-```
-
-For checkouts that already exist, or clones next to kryos, symlink them instead (`ln -s ../fesm-utils fesm-utils`
-at the kryos root).
-
-`configme install kryos` covers only part of this: it clones the seed set insol, fesm-utils, yelmo, FastIsostasy,
-FastHydrology and chion and builds fesm-utils, insol and chion, but does not clone vilma2 or PlasticIceSheet (the
-manifest only pins refs).
-
-## Configure
-
-```bash
-cd ~/models/kryos
-configme config kryos --only -m dkrz_levante -c ifx
-```
-
-This writes the root `Makefile` (the template
-[config/Makefile](https://github.com/fesmc/kryos/blob/main/config/Makefile), the compiler and machine fragments and
-netCDF) and `config/deps.mk`, the per-object dependency rules generated from the `module`, `use` and `include`
-statements under `src/` (configme >= 0.16). `--only` leaves the dependencies' own Makefiles alone. Rerun it, or
-`make depend`, after adding a source file or a `use`. The dependency wiring is in
-[config/common.mk](https://github.com/fesmc/kryos/blob/main/config/common.mk).
-
-Each dependency's Makefile is written the same way, in its checkout, from its own template; e.g. PlasticIceSheet
-(no machine files in its repository: the flags of the machine come from configme):
-
-```bash
-cd ~/models/kryos/PlasticIceSheet && configme config PlasticIceSheet --only -m dkrz_levante -c ifx
-```
-
-## Build
-
-`make` alone lists the targets and the current switches. `openmp=1` is the default; fesm-utils, VILMA2,
-PlasticIceSheet and kryos must all use the same `openmp=`.
-
-### Dependencies (once)
-
-fesm-utils' external libraries, one variant, serially (no `-j`; SHTns links the FFTW built here, so FFTW comes
-first):
-
-```bash
-cd ~/models/kryos/fesm-utils
-make fftw  openmp=1
-make lis   openmp=1
-make shtns openmp=1
-```
-
-Then fesm-utils and the backend libraries the build links, from the kryos root:
-
-```bash
-cd ~/models/kryos
-make deps-static vilma=1 yelmo=0
-```
-
-`deps-static` runs `fesmutils-static` and the `<backend>-static` target of every backend switched on:
-here FastIsostasy, chion, insol (on by default) and VILMA2 (`make -C vilma2 vilma-static openmp=1`). With
-`plastic=1` it also runs `plastic-static`: PlasticIceSheet with the same `openmp=` and `lis=1` against the LIS of
-kryos' fesm-utils (`make -C PlasticIceSheet static openmp=1 lis=1 FESMUTILSROOT=<kryos>/fesm-utils`). Its tests:
-
-```bash
-make -C PlasticIceSheet check openmp=1 lis=1 FESMUTILSROOT=$PWD/fesm-utils
-```
-
-- `make static` writes `libplastic/include/libplastic.a` and the `.mod` files; `make check` builds and runs the
-  library's tests (`test_core`, `test_closures`, `test_surface`, `test_steady`, `test_inversion`).
-- Pass the same switches to `check` as to `static`: with `lis=1` the tests link `-llis`.
-- `make clean` between compilers: the `.mod` files are compiler-specific.
-- API, options and tests: PlasticIceSheet
-  [docs/fortran-port.md](https://github.com/fesmc/PlasticIceSheet/blob/main/docs/fortran-port.md).
-
-`make deps-check plastic=1 vilma=1 yelmo=0` fails, naming the command that builds it, for every archive that is
-missing (e.g. SHTns: `make -C fesm-utils shtns openmp=1`).
-
-### kryos
-
-```bash
-cd ~/models/kryos
 make kryos plastic=1 vilma=1 yelmo=0      # -> libkryos/bin/kryos.x
 make check plastic=1 vilma=1 yelmo=0      # the tests
 ```
 
-- The driver target is `kryos`. It builds `libkryos/include/libkryos.a` and relinks
-  `libkryos/bin/kryos.x` on every call. `make libkryos/bin/kryos.x` does **not** relink the driver: the only rule for
-  `libkryos/bin/%.x` builds the test programs from `tests/%.f90`.
+`configme install` takes about 45 min on Levante, most of it the external libraries of fesm-utils (LIS, FFTW, SHTns), serial and OpenMP. `make kryos`
+first builds every backend library switched on, each with its own make, then kryos. Add `-d https` to clone without
+a GitHub SSH key. To update later: `configme upgrade` in the kryos folder.
+
+What it installs, at the refs pinned in
+[.configme/manifest.toml](https://github.com/fesmc/kryos/blob/main/.configme/manifest.toml), as checkouts at the kryos
+root:
+
+| Checkout | Repository | Needed for |
+|---|---|---|
+| `fesm-utils` | [fesmc/fesm-utils](https://github.com/fesmc/fesm-utils) | always (ncio, grids, coupler, htopo; LIS, FFTW, SHTns) |
+| `vilma2` | [fesmc/vilma2](https://github.com/fesmc/vilma2) | `vilma=1` |
+| `PlasticIceSheet` | [fesmc/PlasticIceSheet](https://github.com/fesmc/PlasticIceSheet) | `plastic=1` |
+| `yelmo` | [fesmc/yelmo](https://github.com/fesmc/yelmo) (with FastHydrology, elsa, tracer) | `yelmo=1` |
+| `FastIsostasy` | [palma-ice/FastIsostasy](https://github.com/palma-ice/FastIsostasy) | `fastisostasy=1` (default on) |
+| `chion` | [fesmc/chion](https://github.com/fesmc/chion) | `chion=1` (default on) |
+| `insol` | [fesmc/insol](https://github.com/fesmc/insol) | always (the forcing's orbit, chion's insolation) |
+| `PaleoEmu` | [fesmc/PaleoEmu](https://github.com/fesmc/PaleoEmu) | `paleoemu=1` |
+
+`make check` needs every checkout whatever the switches: it first compares the synchronised copies in `input/` with
+their sources (`make input-check`).
+
+## Build
+
+`make` alone lists the targets and the current switches. `openmp=1` is the default, and every library is built with
+the same `openmp=`.
+
 - `yelmo=0` is enough for the plastic runs: the Yelmo adapter becomes its stub, and the factory stops with "rebuild
-  kryos with yelmo=1" if a par file asks for it. The other switches stay at their defaults.
-- One binary built with `plastic=1 vilma=1` runs every plastic par file, the fixed-bed one too.
+  kryos with yelmo=1" if a par file asks for it. One binary built with `plastic=1 vilma=1` runs every plastic par file.
 - Objects are stamped with the switches (`libkryos/include/.build-openmp1-...`): changing any switch rebuilds every
   object. Pass the same switches to `make kryos` and `make check`.
-- `make check` first runs `make input-check`, which compares the synchronised copies in `input/` with their sources
-  in the yelmo, chion, insol, fesm-utils and vilma2 checkouts: those must be present whatever the switches.
-- With `plastic=1` and `vilma=1` it runs, among the others, `test_plastic_margin`, `test_ice_plastic` and
-  `test_geo_vilma2`. The long tests (`make check-long`) need `yelmo=1`: with `yelmo=0` all three are skipped.
+- `make libkryos/bin/kryos.x` does **not** relink the driver; `make kryos` does.
+- With `plastic=1` and `vilma=1`, `make check` runs, among the others, `test_plastic_margin`, `test_ice_plastic` and
+  `test_geo_vilma2`. The long tests (`make check-long`) need `yelmo=1`.
+- After adding a source file or a `use`: `make depend` (or `configme config kryos --only -m <machine> -c ifx`).
 
 Targets:
 
 | Target | Builds |
 |---|---|
-| `make kryos` | `libkryos/bin/kryos.x`, the driver ([drivers/kryos.f90](https://github.com/fesmc/kryos/blob/main/drivers/kryos.f90)) |
+| `make kryos` | the enabled dependencies, then `libkryos/bin/kryos.x`, the driver ([drivers/kryos.f90](https://github.com/fesmc/kryos/blob/main/drivers/kryos.f90)) |
 | `make kryos-static` | `libkryos/include/libkryos.a` and the `.mod`/`.smod` files in `libkryos/include` |
 | `make check` | `make input-check`, then every `tests/test_*.f90` but the long ones, linked against libkryos, and runs them; fails if one exits non-zero |
 | `make check-long` | the long tests: `test_run_sequence` (GRL-16KM, every backend, restart round trips, about 4.5 min), `test_run_domains` (GRL-16KM + ANT-32KM, about 8 min; needs Julia with the project of `tools/`, else it reports OPEN and passes), `test_gia_sequence` (VILMA2 with GRL-16KM + ANT-32KM at lmax 16, about 6 min; needs `vilma=1`) |
 | `make sync-input` | copies the library sources over the synchronised copies in `input/` (`input/sync.txt`) |
 | `make input-check` | fails naming every copy in `input/` that differs from its source |
-| `make deps-check` | fails with instructions if a dependency archive is missing |
-| `make deps-static` | builds fesm-utils and the enabled backend libraries in their own trees |
+| `make deps-static` | builds fesm-utils and the enabled backend libraries in their own trees, without kryos |
 | `make depend` | regenerates `config/deps.mk` (`configme deps .`) |
 | `make clean` / `make cleanall` | kryos objects and executables / also the dependencies |
 
@@ -185,7 +135,8 @@ Switches:
 | `vilma` | 0 | geo backend `vilma2` (the global Earth and its regional ports): `vilma2/libvilma/include/libvilma.a`, SHTns of fesm-utils; off: stub, `test_geo_vilma2` and `test_gia_sequence` not built |
 | `yelmo` | 1 | ice backend `yelmo` (+ FastHydrology, elsa, tracer, LIS, FFTW); off: stub, the Yelmo experiments are stubs too |
 | `fastisostasy` | 1 | geo backend `fastisostasy`; off: stub |
-| `chion` | 1 | surface backend `chion`; off: stub (insol is always linked: the forcing's orbit) |
+| `chion` | 1 | surface backend `chion`; off: stub |
+| `paleoemu` | 0 | climate backend `paleoemu`: `PaleoEmu/fortran/build/libpaleoemu.a`, built by `make kryos` with kryos' compiler and fesm-utils; off: stub, `test_climate_paleoemu` not built |
 | `cism`, `pism`, `rembo` | 0 | stop: the adapters do not exist yet |
 
 Build notes:
@@ -193,8 +144,6 @@ Build notes:
 - All backend include dirs are on every compile line, after `libkryos/include` and fesm-utils, so a module name
   that exists in two libraries (`precision` in fesm-utils and FastIsostasy) resolves to fesm-utils. kryos' own modules
   are prefixed `kryos_`.
-- `kryos-static` does not descend into the dependencies: it builds against what is built, and a missing archive stops
-  the build with the command that builds it.
 - A host links kryos as yelmox links yelmo: `-Ikryos/libkryos/include -Lkryos/libkryos/include -lkryos` plus the
   backend libraries. The archive is rewritten from scratch, so its mtime changes only when an object does.
 - The marine_shelf and pico code of yelmox is compiled in kryos (`src/backends/shelf/marine_shelf/`); it needs no
@@ -203,17 +152,18 @@ Build notes:
 How the generated dependencies work and how to add a backend:
 [docs/dev/build.md](https://github.com/fesmc/kryos/blob/main/docs/dev/build.md).
 
-## The Levante tools
+## The HPC tools
 
-The scripts of [tools/levante/](https://github.com/fesmc/kryos/tree/main/tools/levante) share one environment,
-[env.sh](https://github.com/fesmc/kryos/blob/main/tools/levante/env.sh), which every script sources. They run on
-Levante and on AWI's albedo: `KRYOS_MACHINE` (`levante` or `albedo`, from the host name) sets the defaults, given
-below as Levante's / albedo's:
+The scripts of [tools/levante/](https://github.com/fesmc/kryos/tree/main/tools/levante) and
+[experiments/](https://github.com/awi-esc/ice-earth-recon/tree/main/experiments) share one environment,
+[env.sh](https://github.com/fesmc/kryos/blob/main/tools/levante/env.sh), which every script sources. The folder is named
+after Levante but serves both machines: `KRYOS_MACHINE` (`levante` or `albedo`, from the host name) sets the defaults,
+given below as Levante's / albedo's. This table is the reference of these variables for every page of this site:
 
 | Variable | Default | |
 |---|---|---|
 | `KRYOS` | the checkout the script is in | |
-| `KRYOS_WORK` | `/work/ba1442/$USER/kryos-work` / `/albedo/work/user/$USER/kryos-work` | your writable work folder: runs, scores, calibrations |
+| `KRYOS_WORK` | `/work/ba1442/kryos-work` / `/albedo/work/projects/p_forclima/kryos-work` | the project's shared work folder: runs, scores, calibrations. `env.sh` sets `umask 002`, so the group can write what you write |
 | `FESMDATA`, `FESMDATA_SOURCES` | `/work/ba1442/fesmdata` / `/albedo/work/projects/p_forclima/fesmdata`, and `$FESMDATA-sources` | FesmData and its original data, read-only; `FESMDATA` is linked as `$KRYOS/fesmdata` |
 | `KRYOS_DATA` | `/work/ba1442/kryos_data` / `/albedo/work/projects/p_forclima/kryos_data` | kryos reference data, read-only: refcorr topographies, the released tau_b products (`plastic/`), the inputs of the climate backend paleoemu (`paleoemu/`), the shared remapping weights (`maps/`); linked as `$KRYOS/kryos_data`. albedo's is a copy of Levante's |
 | `KRYOS_PART`, `KRYOS_PART_LONG` | `-p shared` / `-p smp --qos=12h` and `--qos=48h` | the sbatch partition of the tools' small jobs (up to 12 h), and of their jobs of days |
@@ -225,12 +175,11 @@ below as Levante's / albedo's:
 | `KRYOS_JULIA` | juliaup's `julia +1.13` | the julia command (by full path: Levante's python module puts an old julia first on `PATH`) |
 
 Override any of them in the environment or in `~/.kryos.env`. The pages write the paths with these variables
-(`$KRYOS_WORK/...`); to use them in a shell, source the file (`. tools/levante/env.sh`). Then `kryos_jl <script.jl> ...`
-runs julia with the tools' project.
+(`$KRYOS_WORK/...`); to use them in a shell, source the file (`. tools/levante/env.sh`). The analysis tools of the
+experiments (Julia) are in [ice-earth-recon](https://github.com/awi-esc/ice-earth-recon), whose `tools/env.sh` sources
+this one.
 
-Once, in a login shell (it needs your own juliaup with Julia 1.13:
-`curl -fsSL https://install.julialang.org | sh -s -- --yes && juliaup add 1.13`, and runme:
-`pip install --user git+https://github.com/fesmc/runme`):
+Once, in a login shell (it needs runme: `pip install --user git+https://github.com/fesmc/runme`):
 
 ```bash
 tools/levante/setup.sh
@@ -246,32 +195,25 @@ It checks the paths and the builds, and sets up the checkout:
   `.runme/config.default.toml` (`hpc = "dkrz_levante"`, `account = "ba1442"`; on albedo `awi_albedo`,
   `envi.p_forclima`; edit it for another account);
 - `ice_data` and `isostasy_data`: read only by the Yelmo par files. Without them runme warns that the link is
-  missing, which is harmless for the plastic runs;
-- the Julia project of the tools, `tools/levante` (`Project.toml`, `Manifest.toml`: CairoMakie, NCDatasets,
-  DelimitedFiles on Julia 1.13), instantiated in your own depot (a fresh instantiate took 3.5 min). Every Julia tool
-  runs with `julia --project=tools/levante` (or `kryos_jl`).
+  missing, which is harmless for the plastic runs.
 
 It is safe to rerun.
 
-**albedo.** [tools/albedo/stack.sh](https://github.com/fesmc/kryos/blob/main/tools/albedo/stack.sh) builds a stack from
-scratch: the kryos checkout and the dependencies of the backends that `BUILD` turns on, at the refs of
-`.configme/manifest.toml`, configured with configme for `awi_albedo` and ifx, built, then `tools/levante/setup.sh`.
-The default is the plastic ice backend with VILMA2 (`yelmo=0 fastisostasy=0 vilma=1 plastic=1 openmp=1`):
+**albedo.** The same install, for `awi_albedo` (`configme install kryos -m awi_albedo -c ifx --build-deps`), then
+`make kryos`, VILMA2's standalone driver and `tools/levante/setup.sh`, in one script,
+[tools/albedo/stack.sh](https://github.com/fesmc/kryos/blob/main/tools/albedo/stack.sh). The default is the plastic ice
+backend with VILMA2 (`BUILD="yelmo=0 fastisostasy=0 vilma=1 plastic=1 openmp=1"`):
 
 ```bash
-tools/albedo/stack.sh /albedo/work/user/$USER/kryos-plastic
+tools/albedo/stack.sh /albedo/work/projects/p_forclima/kryos-work/plastic
 ```
 
-The climate backend paleoemu needs `paleoemu=1` in `BUILD` (PaleoEmu), e.g. the SMB tuning's stack:
+stack.sh uses the compiler of your environment: swap to 2024.0.0 first (Environment, above). On albedo FesmData's store
+is kept current with FesmData's own `julia fesmdata.jl mirror` (`source shared/machines/albedo.env` first). Model runs:
+runme's `awi_albedo` queues (`30min`, `12h`, `48h`, ...).
 
-```bash
-BUILD="yelmo=0 fastisostasy=0 vilma=0 plastic=0 paleoemu=1 openmp=1" \
-    tools/albedo/stack.sh /albedo/work/user/$USER/kryos-work paleoemu-climate
-```
-
-It needs a configme that knows kryos (`CONFIGME`, see the script). On albedo, git is a module (`module load git`;
-`env.sh` loads it), and FesmData's store is kept current with FesmData's own `julia fesmdata.jl mirror`
-(`source shared/machines/albedo.env` first). Model runs: runme's `awi_albedo` queues (`30min`, `12h`, `48h`, ...).
+**Job limits.** Levante: at most 30 jobs queued or running at a time. albedo: at most 50 of your own jobs; other users'
+jobs do not count. Throttle job arrays (runme `--array N`); the pool and ensemble scripts throttle themselves.
 
 ## Data
 
@@ -279,15 +221,15 @@ A run reads its inputs through links in the run directory; the par files name pa
 (`fesmdata/{domain}/{grid_name}/...`, with `{domain}` and `{grid_name}` replaced by kryos). runme makes the links
 from those of the checkout ([.runme/info.json](https://github.com/fesmc/kryos/blob/main/.runme/info.json) `links`):
 
-| Link | Target on Levante | What |
+| Link | Target | What |
 |---|---|---|
-| `fesmdata` | `/work/ba1442/fesmdata` | FesmData products, `<Domain>/<GRID>/<GRID>_<PRODUCT>.nc`: topography, regions, PaleoMIST ice history and tau_b domains, the Bagge et al. (2021) viscosity |
-| `kryos_data` | `/work/ba1442/kryos_data` | kryos-made inputs, e.g. `refcorr/PaleoMIST-sci/` (the present-day reference correction r, [tools/levante/gia_refcorr.sh](https://github.com/fesmc/kryos/blob/main/tools/levante/gia_refcorr.sh)), the released tau_b products `plastic/` |
+| `fesmdata` | `$FESMDATA` | FesmData products, `<Domain>/<GRID>/<GRID>_<PRODUCT>.nc`: topography, regions, PaleoMIST ice history and tau_b domains, the Bagge et al. (2021) viscosity |
+| `kryos_data` | `$KRYOS_DATA` | kryos-made inputs, e.g. `refcorr/PaleoMIST-sci/` (the present-day reference correction r, [ice-earth-recon/tools/gia_refcorr.sh](https://github.com/awi-esc/ice-earth-recon/blob/main/tools/gia_refcorr.sh)), the released tau_b products `plastic/` |
 | `input` | the checkout's `input/` | defaults, variable tables, constants, synchronised copies (below) |
 | `maps` | the checkout's `maps/` | grid descriptions `grid_<GRID>.txt` and the cached remapping weights (`*.nc`) |
-| `ice_data`, `isostasy_data` | `/work/ba1442/ice_data`, `/work/ba1442/isostasy_data` | the yelmox data of the Yelmo configurations, linked when the checkout has them; the plastic par files do not read them |
+| `ice_data`, `isostasy_data` | e.g. `/work/ba1442/ice_data`, `/work/ba1442/isostasy_data` | the yelmox data of the Yelmo configurations, linked when the checkout has them; the plastic par files do not read them |
 
-**FesmData is read-only.** Never write into `/work/ba1442/fesmdata`, nor through a link into it (a copy of a link
+**FesmData is read-only.** Never write into `$FESMDATA`, nor through a link into it (a copy of a link
 is a link: copy with symlinks followed). It is shared by every run of the project; fetch or update products only with
 FesmData's own tool (`julia fesmdata.jl`, see the FesmData
 [download page](https://fesmc.github.io/FesmData/download.html)). FesmData products are the source of the inputs.
@@ -301,8 +243,8 @@ What the plastic par files read:
 | `fesmdata/{domain}/{grid_name}/{grid_name}_TOPO-GEBCO2026.nc`, `_TOPO-BedMachine-v4.nc` | the reference topography without correction (`kryos_North_plastic.nml`, the `_b1` runs) |
 | `fesmdata/{domain}/{grid_name}/{grid_name}_REGIONS.nc` | every plastic run |
 | `fesmdata/Global/{grid_name}/{grid_name}_IceHistory-PaleoMIST.nc` | the VILMA2 runs: the ice outside the plastic domains (`[globe_ice]`, GLOBAL-0.5DEG) |
-| `fesmdata/Global/GLOBAL-T170/GLOBAL-T170_SolidEarth-Bagge2021.nc` | the science-Earth runs (3-D viscosity) |
-| `kryos_data/refcorr/PaleoMIST-sci/...` | the science-Earth runs: the reference bed today's + r |
+| `fesmdata/Global/GLOBAL-T170/GLOBAL-T170_SolidEarth-Bagge2021.nc` | the 3-D par files (Bagge structure 6) |
+| `kryos_data/refcorr/PaleoMIST-sci/...` | the 3-D par files: the reference bed today's + r |
 
 The maps folder must hold `grid_<GRID>.txt` for every hub and instance grid of the run; the first run writes the
 remapping weights into it. kryos writes only VILMA2's Gauss grid file, `grid_GAUSS-L<lmax>.txt`. The repository's
@@ -354,15 +296,15 @@ input folders, writes the job script and submits it. The checkout's project:
   `./kryos.x <par file>` directly (one OpenMP task, no `srun`) in the run folder and then writes `status`, `<exit code> <seconds>`, which the
   calibration and ensemble tools read.
 - `.runme/config.toml` (from `config.default.toml`, by `tools/levante/setup.sh`): `hpc = "dkrz_levante"`,
-  `account = "ba1442"`, `omp = 16`.
+  `account = "ba1442"` (albedo: `awi_albedo`, `envi.p_forclima`), `omp = 16`.
 
-Run runme from the checkout. A run of the science Earth (NH-ANT-PAT, 3-D) and a short 1-D (`_b1`) run:
+Run runme from the checkout. A 3-D run (NH-ANT-PAT, Bagge structure 6) and a short 1-D (`_b1`) run:
 
 ```bash
 . $HOME/models/kryos/tools/levante/env.sh       # KRYOS, KRYOS_WORK
 cd $KRYOS
-runme -r -s -q shared -w 08:00:00 --omp 64 -m 60G -o $KRYOS_WORK/runs/sci-3d -n par/kryos_NH-ANT-PAT_plastic_vilma2.nml
-runme -r -s -q shared -w 01:00:00 --omp 16 -m 30G -o $KRYOS_WORK/runs/b1-short -n par/kryos_NH-ANT_plastic_vilma2_b1.nml \
+runme -r -s -q $KRYOS_QUEUE -w 08:00:00 --omp 64 -m 60G -o $KRYOS_WORK/runs/sci-3d -n par/kryos_NH-ANT-PAT_plastic_vilma2.nml
+runme -r -s -q $KRYOS_QUEUE -w 01:00:00 --omp 16 -m 30G -o $KRYOS_WORK/runs/b1-short -n par/kryos_NH-ANT_plastic_vilma2_b1.nml \
     -p clock.time_end=-60e3
 ```
 
@@ -374,13 +316,13 @@ runme -r -s -q shared -w 01:00:00 --omp 16 -m 30G -o $KRYOS_WORK/runs/b1-short -
 | `-p group.key=value ...` | keys written into the copied par file; the key must exist in the par file or in `input/kryos_defaults.nml` (a key only in the defaults is added to its group); a comma list makes an ensemble, `key==a,b,c` or `'key=[a,b,c]'` a vector |
 | `-s` | write the job script `job.submit` (with `-r`: submit it) |
 | `-r` | run: with `-s` submit the job, without it run in the background on the login node |
-| `-q`, `-w`, `--omp`, `-m` | the queue alias of `dkrz_levante` (`shared`, `compute`), the wall time, the OpenMP threads, the memory |
+| `-q`, `-w`, `--omp`, `-m` | the queue alias (Levante `shared`, `compute`; albedo `12h`, `48h`; `KRYOS_QUEUE` is the machine's default), the wall time, the OpenMP threads, the memory |
 | `-i <table>`, `-j <ids>`, `--array [N]` | an ensemble from a parameter table, a subset of its members, and (with `-s`) its submission as one Slurm job array with at most N tasks at once (runme >= 0.5.27; writes `array.submit`, `array.dirs` and `array.json`, the job id, into `-o`) |
 
 Without `-r` runme only stages the folder (and, with `-s`, writes `job.submit`: `sbatch job.submit` in the folder
 submits it later). A folder that exists is reused: runme removes its `*.nc` and par files first.
 
-Keep at most 30 jobs queued or running at a time on Levante; throttle job arrays (runme `--array N`).
+Keep within the job limit of the machine ([above](#the-hpc-tools)).
 
 ### The run directory
 
@@ -389,8 +331,8 @@ Keep at most 30 jobs queued or running at a time on Levante; throttle job arrays
   kryos.x                a copy of libkryos/bin/kryos.x
   <par file>.nml         the copy of the par file, with the -p values
   input      -> $KRYOS/input
-  fesmdata   -> /work/ba1442/fesmdata
-  kryos_data -> /work/ba1442/kryos_data
+  fesmdata   -> $FESMDATA
+  kryos_data -> $KRYOS_DATA
   maps       -> $KRYOS/maps
   job.submit             the Slurm job (-s)
   runme.json             runme's record: the command, the -p values, the git revision of the checkout, the state
@@ -400,21 +342,20 @@ Keep at most 30 jobs queued or running at a time on Levante; throttle job arrays
 ```
 
 Copying `kryos.x` keeps the run independent of later builds. `kryos.x` takes one argument, the par file. The members
-of a calibration or ensemble have the same layout, staged by runme from the calibration folder
-([Calibration and ensembles](experiment-calibration.md)).
+of an ensemble have the same layout, staged by runme from the ensemble folder ([Ensembles](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/ensembles.md)).
 
 ### Which par file first
 
-| Par file | What | Cost (Levante) |
+| Par file | What | Cost |
 |---|---|---|
 | `par/kryos_North_plastic.nml` | NH-32KM plastic on a fixed bed (today's, `z_sl = 0`), no globe: the smoke run | 25 s on 4 cores (800 solves) |
 | `par/kryos_North_plastic_vilma2_b1.nml` | NH-32KM plastic with VILMA2 on Gowan's 1-D Earth and B1's reference | 13.6 min on 16 threads |
 | `par/kryos_NH-ANT_plastic_vilma2_b1.nml` | as `_b1` plus a plastic instance on ANT-16KM | 13.4 min on 16 threads; 11-25 min on 8 threads (calibration members, reduced output) |
-| `par/kryos_NH-ANT_plastic_vilma2.nml`, `par/kryos_NH-ANT-PAT_plastic_vilma2.nml` | the science Earth (Bagge et al. 2021 3-D viscosity, refcorr reference); `-PAT` adds PAT-PAL-8KM | |
+| `par/kryos_NH-ANT_plastic_vilma2.nml`, `par/kryos_NH-ANT-PAT_plastic_vilma2.nml` | the 3-D Earth of Bagge et al. (2021), structure 6, with the refcorr reference; `-PAT` adds PAT-PAL-8KM | about 3 h on 64 threads (albedo) |
 
 All run 80 ka to present (`[clock] time_init = -80e3`, `time_end = 0`, `dtt = 100`). Costs from
 [docs/dev/plastic-backend.md](https://github.com/fesmc/kryos/blob/main/docs/dev/plastic-backend.md). VILMA2
-dominates and barely scales: 8 threads per run is the cheapest per run on the shared partition.
+dominates and barely scales on the 1-D Earth: 8 threads per run is the cheapest per run on Levante's shared partition.
 
 ### Changing keys
 
@@ -510,7 +451,7 @@ Restart with `[kryos] restart` (a folder relative to the run directory, or absol
 a second chunk:
 
 ```bash
-runme -r -s -q shared -w 08:00:00 --omp 64 -m 60G -o $KRYOS_WORK/runs/chunk2 -n par/kryos_NH-ANT-PAT_plastic_vilma2.nml \
+runme -r -s -q $KRYOS_QUEUE -w 08:00:00 --omp 64 -m 60G -o $KRYOS_WORK/runs/chunk2 -n par/kryos_NH-ANT-PAT_plastic_vilma2.nml \
     -p clock.time_init=-40e3 kryos.restart=../chunk1/restart--40000
 ```
 
@@ -531,7 +472,8 @@ forcing instance.
 
 - How a run is put together: [Architecture](architecture.qmd), [Global hub and regional domains](global-hub.qmd).
 - The backends: [PlasticIceSheet](backend-plastic.md), [data](backend-data.md), [VILMA2](backend-vilma2.md),
-  [smb_simple](backend-smb-simple.md).
-- The experiments: [Reproducing Gowan et al. (2021)](experiment-gowan.md),
-  [Simulating our own ice](experiment-plastic.md), [Calibration and ensembles](experiment-calibration.md).
-- The par files and the Levante tools: [Par files](reference-par-files.md), [Tools](reference-tools.md).
+  [PaleoEmu](backend-paleoemu.md), [smb_simple](backend-smb-simple.md).
+- How to run the glacial-cycle simulations: [Imposed ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/imposed-ice.md), [Online ice](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/online-ice.md),
+  [Ensembles](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/ensembles.md), [The Earth search](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/earth-search.md), [Analysis and figures](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/howto/analysis.md).
+- The science they serve: [the reconstruction of the last glacial cycle](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/index.md).
+- The par files and the tools: [Par files](reference-par-files.md), [Tools](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/reference-tools.md).

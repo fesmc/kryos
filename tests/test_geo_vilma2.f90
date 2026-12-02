@@ -30,7 +30,7 @@ program test_geo_vilma2
 
     use precision,       only: sp, dp
     use coordinates,     only: grid_class, grid_init
-    use ncio,            only: nc_read
+    use ncio,            only: nc_read, nc_exists_var
     use constants,       only: pi
     use phys_constants,  only: phys_const_load
     use fesm_fields,     only: fields_get, fields_put, fields_restart_write, fields_restart_read
@@ -40,7 +40,7 @@ program test_geo_vilma2
                                geo_restart_write, geo_restart_read, geo_write_output, geo_end
     use kryos_geo_vilma2, only: vilma_earth_t, vilma2_gauss_dims
     use vilma_params,    only: vilma_par_load
-    use vilma_constants, only: rho_ice_vilma_default => rho_ice, rho_water_vilma_default => rho_water
+    use vilma_constants, only: rho_ice_vilma_default => rho_ice
     use vilma_coupling,  only: solid_earth, solid_earth_init, solid_earth_update, solid_earth_spinup, &
                                solid_earth_finalize
     use vilma_sht,       only: sht_grid_surface_integral
@@ -329,7 +329,8 @@ contains
         character(len=*),  intent(in)    :: par_file
         call vilma_par_load(d%par, par_file, defaults_file="input/vilma_defaults.nml", group="vilma")
         d%par%rho_ice   = ctxg%cnst%rho_ice
-        d%par%rho_water = ctxg%cnst%rho_sw
+        d%par%rho_water    = ctxg%cnst%rho_w
+        d%par%rho_seawater = ctxg%cnst%rho_sw
     end subroutine direct_load
 
     subroutine test_dims()
@@ -370,11 +371,12 @@ contains
         type(geo_slot_t), intent(in) :: g
         select type (c => g%c)
         type is (vilma_earth_t)
-            ! the run's pair must differ from VILMA2's defaults, or the second check proves nothing
-            call check(ctxg%cnst%rho_ice /= rho_ice_vilma_default .and. ctxg%cnst%rho_sw /= rho_water_vilma_default, &
-                       "the run's rho_ice, rho_sw differ from VILMA2's defaults")
-            call check(c%se%par%rho_ice == ctxg%cnst%rho_ice .and. c%se%par%rho_water == ctxg%cnst%rho_sw, &
-                       "densities of VILMA2 are the run's rho_ice, rho_sw, not its defaults")
+            ! the run's rho_ice must differ from VILMA2's default, or the copy is not shown (the waters
+            ! agree with VILMA2's defaults, 1000 and 1028)
+            call check(ctxg%cnst%rho_ice /= rho_ice_vilma_default, "the run's rho_ice differs from VILMA2's default")
+            call check(c%se%par%rho_ice == ctxg%cnst%rho_ice .and. c%se%par%rho_water == ctxg%cnst%rho_w .and. &
+                       c%se%par%rho_seawater == ctxg%cnst%rho_sw, &
+                       "densities of VILMA2 are the run's rho_ice, rho_w (melt water), rho_sw (sea water)")
         end select
     end subroutine test_densities
 
@@ -455,10 +457,11 @@ contains
         type(geo_slot_t),  intent(inout) :: g
         type(solid_earth), intent(in)    :: d
         real(dp),          intent(in)    :: t1
-        real(dp), allocatable :: hl(:,:), he(:,:), load(:,:)
+        real(dp), allocatable :: hl(:,:), he(:,:), load(:,:), ur(:,:)
+        real(dp) :: m1(1), m2(1)
         integer :: np, nl
         np = d%sht%nphi;  nl = d%sht%nlat
-        allocate(hl(np,nl), he(np,nl))
+        allocate(hl(np,nl), he(np,nl), ur(np,nl))
         call geo_write_output(g, DIR//"vilma.nc", t1, "vilma", .true.)
         call nc_read(DIR//"vilma.nc", "h_ice", hl, start=[1,1,1], count=[np,nl,1])
         call nc_read(DIR//"vilma.nc", "h_ice_ext", he, start=[1,1,1], count=[np,nl,1])
@@ -466,6 +469,18 @@ contains
         call check(maxval(abs(he - d%gg%h_ice)) <= 0.5e-2_dp + 1.0e-9_dp, "stream vilma: h_ice_ext is the external ice")
         call check(maxval(abs(hl - load)) <= 0.5e-2_dp + 1.0e-9_dp .and. maxval(abs(hl - he)) > 1.0_dp, &
                    "stream vilma: h_ice is the load, I_g + (1 - w) h_ice_ext, not the external ice")
+        call nc_read(DIR//"vilma.nc", "dz_bed_rate", ur, start=[1,1,1], count=[np,nl,1])
+        call check(maxval(abs(ur - d%gg%dz_bed_rate)) <= 1.0e-5_dp + 1.0e-12_dp .and. maxval(abs(d%gg%dz_bed_rate)) > 1.0e-5_dp, &
+                   "stream vilma: dz_bed_rate, the bed's rate over the last update (rounded to 1e-5 m/yr)")
+        ! the polar motion: written when the rotation solver runs (the scores' true polar wander), lossless
+        if (d%rotation%enabled) then
+            call nc_read(DIR//"vilma.nc", "rot_m_re", m1, start=[1], count=[1])
+            call nc_read(DIR//"vilma.nc", "rot_m_im", m2, start=[1], count=[1])
+            call check(m1(1) == real(d%rotation%m, dp) .and. m2(1) == aimag(d%rotation%m), &
+                       "stream vilma: rot_m_re, rot_m_im, the polar motion (rotation on)")
+        else
+            call check(.not. nc_exists_var(DIR//"vilma.nc", "rot_m_re"), "stream vilma: no rot_m_re (rotation off)")
+        end if
     end subroutine test_stream
 
     function exp2(g, h) result(a)
