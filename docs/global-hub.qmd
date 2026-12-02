@@ -265,7 +265,9 @@ The derivation and the first tests: [`docs/dev/vilma2-paleomist.md`](https://git
 - **Fixed footprint and coverage.** The footprints and the grids are fixed for the run; a change stops the gather.
 - **Overlap only with priorities.** Domains whose grids overlap on the global grids need the domain key `priority`
   (> 0, different): the higher owns the cells they share (owner weights), e.g. a 16 km Greenland over a 32 km Northern
-  Hemisphere. Without priorities, or with equal ones, a coverage above `1 + overlap_tol` stops.
+  Hemisphere. The lower cedes every cell the higher covers at all (fesm-utils `coupler_owner_reduce`), so along the
+  higher's grid edge a strip of at most one lower cell takes the background ice. Without priorities, or with equal ones,
+  a coverage above `1 + overlap_tol` stops.
 - **The history's range.** `[X_dH_ice]` must be `mode = "transient"`, `anomaly_ref = "slice"`, `ref_time = ext_tref`,
   `out_of_range = "error"`; the gather holds it at `ext_tref` after that time, and a run before its first record stops.
 - **Combinations.** `vilma2` on the globe and in the domains go together; every domain needs an ice instance with
