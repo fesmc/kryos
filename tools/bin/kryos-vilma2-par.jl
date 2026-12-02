@@ -4,37 +4,7 @@
 #
 #   julia tools/bin/kryos-vilma2-par.jl par/kryos_NH-ANT.nml par/kryos_NH-ANT_vilma2.nml
 
-function groups(lines)           # [(name, first line, last line)] of the &group ... / blocks
-    out = Tuple{String,Int,Int}[]
-    i = 1
-    while i <= length(lines)
-        m = match(r"^&(\w+)", lines[i])
-        if m !== nothing
-            j = i
-            while !startswith(strip(lines[j]), "/"); j += 1; end
-            push!(out, (String(m.captures[1]), i, j))
-            i = j
-        end
-        i += 1
-    end
-    out
-end
-
-grp0(lines, name) = first(filter(x -> x[1] == name, groups(lines)))
-function replace_group(lines, name, body)      # body: lines of the new group (with &name ... /)
-    g = first(filter(x -> x[1] == name, groups(lines)))
-    vcat(lines[1:g[2]-1], body, lines[g[3]+1:end])
-end
-function delete_group(lines, name)
-    g = first(filter(x -> x[1] == name, groups(lines)))
-    hi = g[3] + 1
-    while hi <= length(lines) && isempty(strip(lines[hi])); hi += 1; end
-    vcat(lines[1:g[2]-1], lines[hi:end])
-end
-function insert_after(lines, name, body)
-    g = first(filter(x -> x[1] == name, groups(lines)))
-    vcat(lines[1:g[3]], [""], body, lines[g[3]+1:end])
-end
+include("parlib.jl")   # groups, grp, replace_group, insert_after, setkey, ...
 
 const HEADER = """
 ! kryos par file of the science case with geo = vilma2 (phase 4 WP8): NH (yelmox_North, NH-32KM) + ANT (yelmox_Antarctica,
@@ -125,7 +95,7 @@ function main(args)
     end
 
     # restart bundles every 5 kyr (G7, Q12; the job end writes one as well)
-    let g = grp0(L, "out_rst")
+    let g = grp(L, "out_rst")
         L = map(l -> occursin(r"^\s*dt\s*=\s*20e3", l) ? replace(l, r"20e3\s*! yelmox tm_rst.dt" => "5e3                                ! yelmox tm_rst.dt = 20e3; 5 kyr (phase 4 G7, Q12)") : l, L)
     end
 

@@ -7,33 +7,7 @@
 # index series; [recon_ant] the start from PaleoMIST at T0 (the file's 2.5-kyr records: the slice nearest T0), [Antarctica] experiments;
 # [climate_ant] terms = "lgm" "ocean", with the DJF group as the second tas of the PMIP3 snapshots (the paleo forcing of yelmox scripts/ant-paleo/params.sh, antpal_lgp: the PMIP3 LGM anomaly
 # weighted by alpha, and dTo; the base file has no term at all: a constant present-day climate).
-function groups(lines)
-    out = Tuple{String,Int,Int}[]
-    i = 1
-    while i <= length(lines)
-        m = match(r"^&(\w+)", lines[i])
-        if m !== nothing
-            j = i
-            while !startswith(strip(lines[j]), "/"); j += 1; end
-            push!(out, (String(m.captures[1]), i, j)); i = j
-        end
-        i += 1
-    end
-    out
-end
-grp(L, name) = first(filter(x -> x[1] == name, groups(L)))
-function replace_group(L, name, body); g = grp(L, name); vcat(L[1:g[2]-1], body, L[g[3]+1:end]); end
-function insert_after(L, name, body);  g = grp(L, name); vcat(L[1:g[3]], [""], body, L[g[3]+1:end]); end
-function setkey(L, name, key, val)      # keeps the comment
-    g = grp(L, name); L = copy(L)
-    for i in g[2]:g[3]
-        m = match(Regex("^(\\s*" * key * "\\s*=\\s*)([^!]*?)(\\s*!.*)?\$"), L[i])
-        if m !== nothing
-            L[i] = m[1] * val * (m[3] === nothing ? "" : "   " * strip(m[3])); return L
-        end
-    end
-    error("no key $key in &$name")
-end
+include("parlib.jl")   # groups, grp, replace_group, insert_after, setkey, ...
 
 function main(args)
     length(args) >= 2 || (println(stderr, "usage: kryos-ant-par.jl IN OUT [T0]"); return 2)

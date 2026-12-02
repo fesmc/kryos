@@ -48,7 +48,7 @@ function setkey(L, name, key, val; note = "", add = "", insert = false)
         m = match(Regex("^(\\s*" * key * "\\s*=\\s*)([^!]*?)(\\s*!.*)?\$"), L[i])
         if m !== nothing
             c = isempty(note) ? (m[3] === nothing ? "" : "   " * strip(m[3])) : "   ! " * note
-            isempty(add) || (c = isempty(c) ? "   ! " * add : c * "; " * add)
+            isempty(add) || (c = (m[3] === nothing ? "   !" : "   " * strip(m[3])) * " " * add)
             L[i] = m[1] * val * c
             return L
         end
