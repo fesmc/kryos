@@ -368,6 +368,7 @@
     lapse_frac = 1.0                           ! port: lambda in [0, 1]: the lapse rows' surface is z_target + lambda (z_srf -
                                                ! z_target) (tas, and pr through beta_p); 1 = the host's surface, 0 = the target's
                                                ! (no height-mass-balance feedback)
+    lapse_release = 1e30                       ! port: model time [yr] from which lambda = 1 (the anchoring released; 1e30: never)
     z_target  = ""                             ! port: a field group of the target surface on the port's grid (fesm_datasrc,
                                                ! e.g. IceHistory-Willeit2019_topo z_srf), needed for lapse_frac < 1
     to_ref    = ""                             ! port: the present-day ocean temperature on the port's grid, a var_defs group

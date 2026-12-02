@@ -59,6 +59,8 @@ module kryos_climate_paleoemu
     !                       host's own (the default). The precipitation takes the
     !                       same anchoring through beta_p: pr exp(-beta_p (1 -
     !                       lambda) lapse (z_target - z_srf_clim)).
+    !                       From the time lapse_release on (model time [yr];
+    !                       default never) lambda = 1: the anchoring released.
     !                       With a present-day ocean on its grid (keys to_ref,
     !                       so_ref: var_defs groups, read as the snapshots read
     !                       theirs, on the file's depth axis) it exports the
@@ -157,6 +159,7 @@ module kryos_climate_paleoemu
         logical, allocatable :: sample(:,:)                     ! [x, y] sampled cells (with the fallback's)
         integer, allocatable :: nsample(:)                      ! [basin] sampled cells of each basin
         real(dp) :: lapse_frac = 1.0_dp                         ! lambda: the lapse correction anchored to z_target by 1 - lambda
+        real(dp) :: lapse_release = huge(1.0_dp)                ! [yr] model time from which lambda = 1 (anchoring released)
         logical  :: has_zt = .false.                            ! z_target bound (lapse_frac < 1)
         type(datasrc_t)     :: ds                               ! z_target
         type(field_state_t) :: zst
@@ -706,7 +709,8 @@ contains
 
     subroutine anchor_init(self, ctx)
         ! Key lapse_frac (lambda, in [0, 1], default 1) and, with lambda < 1, key z_target: a field group
-        ! (fesm_datasrc, as the data ice's) of the target surface on the port's grid, read at each update.
+        ! (fesm_datasrc, as the data ice's) of the target surface on the port's grid, read at each update
+        ! before lapse_release (model time [yr], default never; from then on lambda = 1).
         class(paleoemu_port_t), intent(inout) :: self
         type(init_ctx_t),       intent(in)    :: ctx
 
@@ -720,6 +724,8 @@ contains
             call fesm_error(proc, "lapse_frac must lie in [0, 1]", "instance "//trim(self%name)//": lapse_frac = "// &
                             to_str(self%lapse_frac))
         end if
+        if (nml_has_param(ctx%par_file, ctx%instance, "lapse_release")) &
+            call nml_read(ctx%par_file, ctx%instance, "lapse_release", self%lapse_release)
         grp = ""
         if (nml_has_param(ctx%par_file, ctx%instance, "z_target")) call nml_read(ctx%par_file, ctx%instance, "z_target", grp)
         if (self%lapse_frac == 1.0_dp) then
@@ -742,6 +748,9 @@ contains
         self%has_zt = .true.
         call log_msg(LOG_INFO, "kryos_climate_paleoemu", "port: the lapse correction anchored to z_target ("// &
                      trim(grp)//"), lapse_frac "//to_str(self%lapse_frac), "instance "//trim(self%name))
+        if (self%lapse_release < huge(1.0_dp)) &
+            call log_msg(LOG_INFO, "kryos_climate_paleoemu", "port: the anchoring released (lambda = 1) from t = "// &
+                         to_str(self%lapse_release)//" yr", "instance "//trim(self%name))
     end subroutine anchor_init
 
     subroutine ocean_ref_load(self, ctx)
@@ -901,8 +910,8 @@ contains
     end subroutine port_update_
 
     subroutine copy_imports(self, st, what)
-        ! tas, pr, z_srf_clim, lapse, beta_p as remapped, with their validity; with lapse_frac < 1, tas and
-        ! lapse anchored to z_target at the evaluation time; with an ocean, the profiles.
+        ! tas, pr, z_srf_clim, lapse, beta_p as remapped, with their validity; with lapse_frac < 1 before
+        ! lapse_release, tas, pr and lapse anchored to z_target at the evaluation time; with an ocean, the profiles.
         class(paleoemu_port_t), intent(inout) :: self
         type(step_time_t),      intent(in)    :: st
         character(len=*),       intent(in)    :: what
@@ -910,7 +919,9 @@ contains
         real(dp), allocatable :: tas(:,:,:), lapse(:,:,:), a3(:,:,:), zc(:,:), a2(:,:), zt(:,:)
         real(dp) :: t0, t1
         integer  :: m
+        logical  :: anchored
 
+        anchored = self%has_zt .and. st%t_eval < self%lapse_release
         allocate(tas(self%nx, self%ny, NMON), lapse(self%nx, self%ny, NMON), a3(self%nx, self%ny, NMON), &
                  zc(self%nx, self%ny), a2(self%nx, self%ny))
 
@@ -921,7 +932,7 @@ contains
         call fields_put(self%exports, self%h_z_srf_clim, zc, t1=t1, t0=t0)
         call fields_get(self%imports, self%hi_lapse, lapse)
         call fields_get(self%imports, self%hi_tas, tas, t0=t0, t1=t1)
-        if (self%has_zt) then
+        if (anchored) then
             allocate(zt(self%nx, self%ny))
             call datasrc_update(self%ds, st%t_eval)
             call datasrc_get(self%ds, "z_target", zt)
@@ -934,7 +945,7 @@ contains
         call require_published(self, self%hi_beta_p, "beta_p", what)
         call fields_get(self%imports, self%hi_beta_p, a2)
         call fields_get(self%imports, self%hi_pr, a3, t0=t0, t1=t1)
-        if (self%has_zt) then
+        if (anchored) then
             do m = 1, NMON
                 a3(:, :, m) = a3(:, :, m)*exp(-a2*(1.0_dp - self%lapse_frac)*lapse(:, :, m)*(zt - zc))
             end do

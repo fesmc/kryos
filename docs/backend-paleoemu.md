@@ -210,6 +210,9 @@ above apply the correction to
 λ = 0 takes the temperature to the target's surface whatever the ice: the SMB pulls the ice
 towards the target's footprint and the height-mass-balance feedback is off. λ = 1 (the
 default) is the host's own surface. Mass is conserved at any λ (no relaxation term).
+`lapse_release` (model time [yr], default never) sets λ = 1 from that time on: the
+anchoring is released, e.g. after 6 ka, where the CLIMBER-2 history keeps spurious ice
+(Fennoscandia and the Canadian Arctic Archipelago at 0 ka).
 
 ## The ocean
 

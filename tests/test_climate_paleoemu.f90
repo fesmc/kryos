@@ -341,7 +341,8 @@ contains
                        ' ice_history = "'//HIST//'"', "/", &
                        "&clim_eq", ' backend = "paleoemu"', ' grid = "'//GRID//'"', ' file = "'//trim(efile)//'"', &
                        ' reference = "'//REF//'"', ' filter_start = "equilibrium"', "/", &
-                       "&clim_port_anc", ' backend = "paleoemu"', ' lapse_frac = 0.25', ' z_target = "test_zt"', "/", &
+                       "&clim_port_anc", ' backend = "paleoemu"', ' lapse_frac = 0.25', ' z_target = "test_zt"', &
+                       ' lapse_release = 10.0', "/", &
                        "&test_zt", ' mode = "const"', ' value = 500.0', ' units = "m" "m"', "/", &
                        "&clim_port_ocn", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', "/", &
                        "&clim_port_bas", ' backend = "paleoemu"', ' to_ref = "test_to"', ' so_ref = "test_so"', &
@@ -611,6 +612,19 @@ contains
         call check(all(b3 == 0.25_dp*lp), "  lapse 0.25 lapse")
         call fields_get(pa%c%exports, pa%c%h_z_srf_clim, zc(:, :))
         call check(all(zc == reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))), "  z_srf_clim copied")
+        ! from lapse_release = 10 yr on, lambda = 1: tas, pr and lapse pass unchanged
+        zc = reshape([(10.0_dp*i, i = 1, size(zc))], shape(zc))
+        call fields_put(pa%c%imports, pa%c%hi_tas, a3, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_pr, 2.0_dp*a3, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_lapse, lp, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_z_srf_clim, zc, t1=10.0_dp, t0=9.0_dp)
+        call fields_put(pa%c%imports, pa%c%hi_beta_p, bp, t1=10.0_dp, t0=9.0_dp)
+        call climate_update(pa, st(9.0_dp, 10.0_dp))
+        call fields_get(pa%c%exports, pa%c%h_tas, b3)
+        call fields_get(pa%c%exports, pa%c%h_pr, e3)
+        call check(all(b3 == a3) .and. all(e3 == 2.0_dp*a3), "port lapse_release 10 yr: at t = 10 tas, pr unanchored")
+        call fields_get(pa%c%exports, pa%c%h_lapse, b3)
+        call check(all(b3 == lp), "  lapse unscaled")
         call climate_end(pa)
     end subroutine port_anchor_test
 
