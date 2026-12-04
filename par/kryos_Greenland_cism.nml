@@ -1,0 +1,722 @@
+! kryos par file: Greenland (GRL-16KM) with the ice backend cism (CISM's Glissade, docs/backend-cism.md), from
+! par/kryos_Greenland.nml (the yelmo setup) with the ice instance replaced and Yelmo's groups removed. The CISM
+! physics are in par/cism/GRL-16KM.config. Gate B of docs/dev/cism-backend-design.md: 1 kyr, restart bundle at 500 yr.
+! Build kryos with cism=1 and start kryos.x with srun -n 1 (CISM is an MPI code).
+
+&kryos
+    domains         = "Greenland"   ! yelmox domain.name
+    globe           = "globe"
+    clock           = "clock"
+    restart         = "None"        ! yelmox ctrl.restart
+    restart_out     = "out_rst"
+    out_dir         = "./"
+    map_fldr        = "maps"
+    phys_const      = "Earth"       ! yelmox domain.phys_const
+    phys_const_file = "input/phys_const.nml"
+    library         = ""
+    write_lossless  = False         ! yelmox ctrl.write_lossless
+    log_level       = "info"
+    timing          = True
+/
+
+&clock
+    time_init      = 0.0       ! yelmox ctrl.time_init
+    time_end       = 1e3   ! Gate B: 1 kyr
+    dtt            = 10.0      ! yelmox ctrl.dtt
+    method         = "const"   ! yelmox ctrl.tstep_method
+    time_ref       = 1950.0    ! yelmox ctrl.calendar_ref
+    calendar       = "365_day"
+    year           = "tropical"
+    ticks_per_year = 36000
+    time_const     = 0.0       ! yelmox ctrl.tstep_const
+/
+
+&out_1D
+    method = "const"                                                             ! yelmox tm_1D.method
+    dt     = 10.0                                                                ! yelmox tm_1D.dt = 1.0 raised to dtt
+    times  = -10, -5, 0, 1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55   ! yelmox tm_1D.times
+    file   = "input/timeout_ramp_100kyr.txt"                                     ! yelmox tm_1D.file
+/
+
+&out_2D
+    method = "const"                           ! yelmox tm_2D.method
+    dt     = 200.0                             ! yelmox tm_2D.dt
+    times  = 0                                 ! yelmox tm_2D.times
+    file   = "input/timeout_ramp_100kyr.txt"   ! yelmox tm_2D.file
+/
+
+&out_2Dsm
+    method = "const"                           ! yelmox tm_2Dsm.method
+    dt     = 50.0                              ! yelmox tm_2Dsm.dt
+    times  = 0                                 ! yelmox tm_2Dsm.times
+    file   = "input/timeout_ramp_100kyr.txt"   ! yelmox tm_2Dsm.file
+/
+
+&out_rst
+    method = "const"                           ! yelmox tm_rst.method
+    dt     = 500.0                               ! yelmox tm_rst.dt
+    times  = 0                                 ! yelmox tm_rst.times
+    file   = "input/timeout_ramp_100kyr.txt"   ! yelmox tm_rst.file
+/
+
+&globe
+    forcing = "forcing"
+    geo     = "geo_glob"
+/
+
+&forcing
+    backend  = "tsgen"
+    grid     = ""
+    dt       = 0.0
+    phase    = 0.0
+    clock    = "forcing"
+    out_2D   = "none"
+    out_1D   = "out_1D"        ! yelmox output.write_yelmo
+    out_vars = ""
+    coefs    = "alpha" "dTo"   ! yelmox forcing.coefs
+    orbit    = "orbit"         ! the run's orbit ([orbit]): exported to the surface's insolation
+/
+
+&geo_glob
+    backend     = "fastisostasy"
+    grid        = ""
+    dt          = 0.0
+    phase       = 0.0
+    clock       = "forcing"
+    out_2D      = "none"
+    out_1D      = "out_1D"   ! yelmox output.write_isos
+    out_vars    = ""
+    bsl         = "barysealevel"
+    out_isos    = "none"
+    out_isos_ts = "none"
+    out_bsl_ts  = "out_1D"   ! yelmox output.write_isos
+/
+
+&Greenland
+    grid_hub    = "GRL-16KM"           ! yelmox domain.grid_hub
+    topo        = "topo"
+    regions     = "regions"
+    basins      = "Zwally2012.group"   ! yelmox domain.basins
+    out_2D      = "out_2D"             ! yelmox output.write_htopo
+    ice         = "ice_grl"
+    geo         = "geo_grl"
+    climate     = "climate_grl"
+    surface     = "surface_grl"
+    shelf       = "shelf_grl"
+    geothermal  = "ghf_grl"
+    sediments   = "sed_grl"
+    experiments = ""
+/
+
+&ice_grl
+    backend   = "cism"
+    grid      = ""
+    dt        = 0.0
+    phase     = 0.0
+    clock     = "model"
+    out_2D    = "out_2D"
+    out_1D    = "out_1D"
+    out_vars  = ""
+    config    = "par/cism/{grid_name}.config"
+    dt_cism   = 1.0
+    out_cism  = "out_2D"
+    cism_vars = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied calving_thck artm smb"
+/
+
+&geo_grl
+    backend     = "fastisostasy"
+    grid        = "GRL-16KM"   ! yelmox domain.grid_isos
+    dt          = 10.0         ! yelmox comps.dt_isos
+    phase       = 0.0
+    clock       = "model"
+    out_2D      = "out_2D"     ! yelmox output.write_isos
+    out_1D      = "out_1D"     ! yelmox output.write_isos
+    out_vars    = ""
+    isos        = "isos"
+    out_isos    = "out_2D"     ! yelmox output.write_isos
+    out_isos_ts = "out_1D"     ! yelmox output.write_isos
+    out_bsl_ts  = "none"
+/
+
+&climate_grl
+    backend   = "snapshots"     ! yelmox comps.climate
+    grid      = "GRL-16KM"      ! yelmox domain.grid_clim
+    dt        = 10.0            ! yelmox comps.dt_clim
+    phase     = 0.0
+    clock     = "forcing"
+    out_2D    = "out_2D"        ! yelmox output.write_clim
+    out_1D    = "none"
+    out_vars  = ""
+    snapshots = "snapshots"
+    reference = "pd"            ! yelmox forcing.reference
+    terms     = "lgm" "ocean"   ! yelmox forcing.terms
+/
+
+&surface_grl
+    backend       = "chion"      ! yelmox comps.surface_method
+    grid          = "GRL-16KM"   ! yelmox domain.grid_surface
+    dt            = 0.0
+    phase         = 0.0
+    clock         = "forcing"
+    out_2D        = "out_2D"     ! yelmox output.write_surface
+    out_1D        = "none"
+    out_vars      = ""
+    surface_chion = "surface_chion"
+    chion         = "chion"
+/
+
+&shelf_grl
+    backend      = "marine_shelf"
+    grid         = "GRL-16KM"   ! yelmox domain.grid_shelf
+    dt           = 0.0
+    phase        = 0.0
+    clock        = "model"
+    out_2D       = "out_2D"     ! yelmox output.write_shelf
+    out_1D       = "none"
+    out_vars     = ""
+    marine_shelf = "marine_shelf"
+    corr         = "shelf_corr_grl"
+/
+
+&shelf_corr_grl
+    basins          = "Zwally2012.group"                      ! basin ids: <set>, <set>.group, None or domain (one basin)
+    corr_method     = "none"                                  ! none, tf or bmb: corrections by region
+    corr_names      = ""
+    corr_values     = 0.0
+    tf_correction   = False
+    tf_path         = "none"
+    tf_name         = "dT_nl"
+/
+
+&ghf_grl
+    backend   = "data"
+    grid      = ""
+    dt        = -1.0
+    phase     = 0.0
+    clock     = "model"
+    out_2D    = "none"
+    out_1D    = "none"
+    out_vars  = ""
+    Q_geo     = "Q_geo_grl"
+    Q_geo_min = 0.0
+/
+
+&sed_grl
+    backend  = "data"
+    grid     = ""
+    dt       = -1.0
+    phase    = 0.0
+    clock    = "model"
+    out_2D   = "none"
+    out_1D   = "none"
+    out_vars = ""
+    H_sed    = "H_sed_grl"
+/
+
+&Q_geo_grl
+    filename     = ""
+    name         = ""
+    mode         = "const"
+    value        = 0.05
+    time_method  = "auto"
+    out_of_range = "error"
+    units        = "auto" "auto"
+    scaling      = 1.0 0.0
+    remap        = "auto"
+    grid_src     = ""
+    fill         = "none"
+    fill_value   = 0.0
+    anomaly_ref  = "none"
+    ref_time     = 0.0
+    ref_group    = ""
+    time         = -1 0 0 0 0
+    time_units   = ""
+    calendar     = ""
+/
+
+&H_sed_grl
+    filename     = ""
+    name         = ""
+    mode         = "const"
+    value        = 0.0
+    time_method  = "auto"
+    out_of_range = "error"
+    units        = "auto" "auto"
+    scaling      = 1.0 0.0
+    remap        = "auto"
+    grid_src     = ""
+    fill         = "none"
+    fill_value   = 0.0
+    anomaly_ref  = "none"
+    ref_time     = 0.0
+    ref_group    = ""
+    time         = -1 0 0 0 0
+    time_units   = ""
+    calendar     = ""
+/
+
+&topo
+    path         = "fesmdata/{domain}/{grid_name}/{grid_name}_TOPO-BedMachine-v6.nc"
+    vars         = "z_bed" "z_srf" "H_ice" "z_bed_sd"
+    remap        = "con"
+    z_bed_f_sd   = 0.0    ! Preparation of the reference (hub): z_bed = z_bed + f_sd*z_bed_sd
+    remove_lakes = True   ! Remove englacial lakes (sea level 0)
+    H_ice_min    = 1.0    ! [m] Remove ice thinner than this
+    grad_lim_zb  = 0.5    ! [m/m] Limit the bed gradient (dzb/dx)
+/
+
+&regions
+    path_regions = "fesmdata/{domain}/{grid_name}/{grid_name}_REGIONS.nc"
+    path_basins  = "fesmdata/{domain}/{grid_name}/{grid_name}_BASINS-{set}.nc"
+    basin_sets   = "Zwally2012" "NEGIS"
+/
+
+&isos
+    heterogeneous_ssh        = .true.        ! Sea level varies spatially?
+    interactive_sealevel     = .true.        ! Sea level interacts with solid Earth deformation?
+    include_elastic          = .true.        ! Include elastic deformation?
+    correct_compression      = .true.        ! Account for compression effects on relaxation time?
+    correct_distortion       = .false.       ! Account for distortion of projection?
+    method                   = 2             ! 0: constant displacement; 1: LLRA; 2: LV-ELRA, 3: LV-ELVA
+    dt_diagnostics           = 10.           ! [yr] Min. timestep to recalculate diagnostics
+    pad                      = 512.          ! [km] Padding around domain (preferably chosen as a power
+    mantle                   = "uniform"     ! Choose mantle viscosity field, options:
+    lithosphere              = "uniform"     ! Choose lithospheric thickness field:
+    layering                 = "equalized"   ! "parallel" or "equalized"
+    lumping                  = "min"         ! "bottom", "min", "max", "mean", "logmean", "freqdomain"
+    viscosity_scaling_method = "none"        ! "scale" or "min" or "max"
+    viscosity_scaling        = 1.            ! Only used if viscosity_scaling_method = "scale"
+    nl                       = 1             ! [1] Number of viscous layers for sub-lithospheric mantle
+    zl                       = 88.           ! [km] Depth of layer boundaries. The first value is overwritten
+    viscosities              = 1.e21         ! [Pa s] Layer viscosities. Only used if
+    ref_viscosity            = 1.e21         ! [Pa s] Reference viscosity for scaling
+    tau                      = 3000.0        ! [yr] Relaxation time used for "method" = 2
+    litho_thickness_scaling  = 1.0           ! Scaling factor for lithospheric thickness. Only used if lithosphere = "rheology_file"
+    E                        = 66.0          ! [GPa] Young modulus
+    nu                       = 0.28          ! [-] Poisson ratio
+    rho_litho                = 3200.0        ! [kg/m^3]  If 0: decouple the elastic displacement from the viscous one
+    r_earth                  = 6.378e3       ! [km]  Earth radius, Coulon et al. (2021)
+    m_earth                  = 5.972e24      ! [kg] Earth mass,   Coulon et al. (2021)
+    restart                  = "None"
+    mask_file                = "None"
+    rheology_file            = "None"
+    dt_method                = "tsit54"      ! Time stepping method, options: "euler", "rk4", "bs32", "tsit54"
+    dt_init                  = 1.0           ! [yr] Initial time step for time stepping method. If dt_method
+    dt_min                   = 1e-10         ! [yr] Minimum dt. Only used if dt_method is "bs32" or "tsit54".
+    dt_max                   = 10.0          ! [yr] Maximum dt. Only used if dt_method is "bs32" or "tsit54".
+    rtol                     = 1e-4          ! Relative tol. Only used if dt_method is "bs32" or "tsit54".
+    atol                     = 1e-2          ! Absolute tol. Only used if dt_method is "bs32" or "tsit54".
+    q                        = 1.0           ! Exponent for dt adaptation. The higher the most conservative the time stepping.
+/
+
+&barysealevel
+    method       = "fastiso"                                                      ! "const": BSL = bsl_init throughout sim
+    bsl_init     = 0.0                                                            ! [m] BSL relative to present day
+    sl_path      = "input/sl_deglaciation.dat"                                    ! Input time series filename
+    sl_name      = "none"                                                         ! Variable name in netcdf file, if relevant
+    A_ocean_pd   = 3.625e14                                                       ! [m^2] Ocean surface as in Goelzer et al. (2020)
+    A_ocean_path = "isostasy_data/tools/ocean_surface/OceanSurfaceETOPO2022.nc"   ! Path to ocean surface file
+    restart      = "None"                                                         ! Path to restart file
+/
+
+&snapshots
+    grid_global = "GLOBAL-1DEG"               ! global grid of the paleoclimate products ({grid_global})
+    fields      = "tas" "pr" "to" "so" "zs"   ! the fields a snapshot may bind
+    lapse       = 0.0080 0.0065               ! [K m-1] lapse rates: annual, summer
+    f_p         = 0.06                        ! [K-1] precipitation-temperature scaling (beta_p)
+/
+
+&orbit
+    method = "fixed_time"   ! forcing_time: at the forcing time; fixed_time: at time; fixed_orbit: ecc, obl, per
+    time   = 0.0            ! [yr] model time of the orbit (fixed_time; relative to 1950, past < 0)
+    ecc    = 0.016725       ! [1]   eccentricity (fixed_orbit; these: the tables at 1950)
+    obl    = 23.4458        ! [deg] obliquity (fixed_orbit)
+    per    = 102.063        ! [deg] longitude of perihelion (fixed_orbit; Berger 1978)
+    fldr   = "input"        ! folder of the orbital tables (LA2004.INSOLN.5Ma.txt, LA2004.INSOLP.1Ma.txt)
+/
+
+&surface_chion
+    sf_a       = 0.273   ! Snow fraction function (parameter a)
+    sf_b       = 273.6   ! Snow fraction function (parameter b)
+    sigma_pdd  = 5.0     ! [K] Temperature standard deviation for the annual PDDs
+    time_equil = 100.0   ! [yr] Cold-start snowpack spin-up (annual cycles)
+    dt_days    = 1       ! [d] chion step (divides the 360-day year)
+    sw_trans0  = 0.590   ! [1] SWdn/TOA at sea level (bessi; MAR v3.14 1981-2010 Greenland summer, chion's TOA)
+    sw_trans_per_km = 0.049  ! [km-1] Its change with the surface elevation
+    wind_speed = 3.0     ! [m s-1] Wind speed at sea level on flat ground (bessi; PD Greenland vs MAR and LGM fit)
+    wind_lapse = 0.0     ! [m s-1 km-1] Its change with the surface elevation
+    wind_slope = 0.2      ! [m s-1 per m/km] Its change with the surface slope (katabatic; PD Greenland vs MAR ice and LGM fit)
+    wind_slope_length = 50.0  ! [km] Baseline of the slope
+    rel_hum    = 0.8     ! [1] Constant relative humidity (bessi; ERA5 JJA 0.72-0.81)
+    tvar_sigma0       = 2.0    ! [K] Daily temperature variability at T_mon = 0 C (ERA5 1981-2010, Greenland and Antarctic ice)
+    tvar_sigma_slope  = -0.14  ! [K K-1] Its change with the monthly mean temperature (Seguinot and Rogozhina 2014)
+    tvar_sigma_min    = 2.0    ! [K] Lower bound
+    tvar_sigma_max    = 6.0    ! [K] Upper bound (ERA5); 0: no variability
+    tvar_tau          = 4.0    ! [d] e-folding time of the red noise (ERA5: 4-6 d)
+    tvar_seed         = 1      ! Seed of the noise sequence
+/
+
+&chion
+    model           = "itm"                          ! Snowpack model: "itm", "bessi" or "pdd"
+    nml_bessi       = "bessi"                        ! Namelist group holding the BESSI parameters
+    nml_pdd         = "pdd"                          ! Namelist group holding the PDD parameters
+    nml_itm         = "itm_chion"                    ! ITM parameters (chion's own group)
+    nml_const       = "chion_const"                  ! Namelist group holding chion's own constants
+    phys_const_file = "input/chion_phys_const.nml"   ! Shared constants, standalone only
+    phys_const      = "Earth"                        ! Group within phys_const_file
+    restart         = "None"                         ! Restart file, or "None" for a cold start (WP14)
+/
+
+&chion_const
+    rho_s                              = 315.0           ! [kg m-3] Fresh snow density (constant scheme)
+    rho_s_a                            = 109.0           ! [kg m-3] Intercept
+    rho_s_b                            = 6.0             ! [kg m-3 K-1] Temperature slope
+    rho_s_c                            = 26.0            ! [kg m-3 (m s-1)^-1/2] Wind slope
+    fresh_snow_density_scheme          = "constant"      ! "constant" | "parameterized"
+    Lv                                 = 2.501e6         ! [J kg-1] Latent heat of vaporization
+    cp_air                             = 1003.0          ! [J kg-1 K-1] Heat capacity of air
+    latent_heat_flux_ratio             = 1.0             ! [1] Scaling of the turbulent latent flux
+    seb_scheme                         = "semix"         ! Longwave only: "bessi" | "semix" (absorbed with eps_snow / eps_ice)
+    turbulent_flux_scheme              = "semix"         ! Sensible and latent heat: "bessi" | "semix" | "climberx"
+    D_sh                               = 10.0            ! [W m-2 K-1] Sensible heat exchange coefficient (bessi)
+    z0m_snow                           = 0.0024          ! [m]  Momentum roughness length, snow
+    z0m_ice                            = 0.002           ! [m]  Momentum roughness length, ice
+    zm_to_zh                           = 0.13533528      ! [1]  Heat/momentum roughness ratio, exp(-2)
+    z_sfl                              = 100.0           ! [m]  Surface layer height
+    karman                             = 0.4             ! [1]  von Karman constant
+    R_dry                              = 287.058         ! [J kg-1 K-1] Gas constant of dry air
+    l_neutral                          = .FALSE.         ! [1]  Force neutral stratification?
+    l_dew                              = .TRUE.          ! [1]  Allow dew/frost deposition?
+    climberx_qsat                      = "climberx"      ! Saturation humidity: "climberx" (q_sat_i) | "bessi"
+    semix_karman                       = 0.4             ! [1]  von Karman constant
+    semix_surface_height               = 10.0            ! [m]  Reference height of air temperature and wind
+    semix_z0m_snow                     = 0.001           ! [m]  Momentum roughness length, snow
+    semix_z0m_ice                      = 0.01            ! [m]  Momentum roughness length, bare ice
+    semix_zm_to_zh                     = 10.0            ! [1]  z0m/z0h
+    semix_sensible_exchange_factor     = 1.5             ! [1]  Sensible-heat exchange factor (PD Greenland vs MAR ice and LGM fit)
+    semix_stable_coefficient           = 40.0            ! [1]  b in the stable damping 1/(1 + b*Ri) (PD Greenland vs MAR ice and LGM fit)
+    semix_latent_exchange_factor       = 1.0             ! [1]  Latent-heat exchange factor
+    alpha_dry                          = 0.85            ! [1] Dry snow albedo (upper bound; both domains: PD Antarctica melt vs RACMO, Greenland LGM fit unchanged)
+    alpha_wet                          = 0.70            ! [1] Wet snow albedo (lower bound)
+    alpha_ice                          = 0.55            ! [1] Bare ice albedo (PD Greenland vs MAR ice and LGM fit)
+    max_lwc_albedo                     = 0.10            ! [1] LWC at which the albedo reaches alpha_wet
+    albedo_scheme                      = "dynamic"       ! "constant" | "dynamic" | "prescribed" | "semix" | "aging"
+    aging_cold_timescale_days          = 20.0            ! [d] Aging e-folding time, surface below T0 (albedo_scheme = "aging")
+    aging_melting_timescale_days       = 2.0             ! [d] Aging e-folding time, surface at T0
+    aging_snowfall_ref                 = 10.0            ! [kg m-2] e-folding snowfall of the aging albedo's rejuvenation
+    swe_crit_albedo                    = 10.0            ! [kg m-2] Column SWE of full snow cover (0 = off: any snow covers)
+    alpha_land                         = 0.2             ! [1] Background albedo of a land column (H_ice = 0)
+    c_fsnow                            = 10.0            ! [1] SEMIX snow cover tanh(h_snow/(c_fsnow*z0m_ice)) (CLIMBER-X)
+    c_fsnow_orog                       = 2e-4            ! [1] SEMIX orography h_snow/(h_snow + c_fsnow_orog*z_sur_std)
+    frac_vu                            = 0.45            ! [1]  Visible+UV fraction of incoming solar
+    alb_snow_vis_new                   = 0.99            ! [1]  Fresh-snow visible diffuse albedo
+    alb_snow_nir_new                   = 0.65            ! [1]  Fresh-snow near-IR diffuse albedo
+    snow_grain_fresh                   = 50.0            ! [um] Fresh snow grain size
+    snow_grain_old                     = 1000.0          ! [um] Aged snow grain size
+    d_alb_age_vis                      = 0.05            ! [1]  Visible aging albedo reduction
+    d_alb_age_nir                      = 0.25            ! [1]  Near-IR aging albedo reduction
+    f_age_t                            = 0.1             ! [K-1] Dry-snow temperature aging factor
+    dT_age                             = 0.0             ! [K]  Aging temperature offset
+    snow_0                             = 1.0             ! [kg m-2 d-1] Critical snowfall rate for grain aging
+    snow_1                             = 0.5             ! [1]  Snowfall-rate aging exponent
+    w_snow_dust                        = 10.0            ! [kg m-2] SWE melt that doubles dust concentration
+    dust_con_scale                     = 1.0             ! [1]  Dust concentration scaling
+    semix_snow_albedo                  = "dang"          ! "warren_wiscombe" | "dang" (CLIMBER-X default: Dang 2015)
+    dalb_snow_vis                      = 0.0             ! [1]  Visible snow albedo offset (Dang)
+    dalb_snow_nir                      = 0.0             ! [1]  Near-IR snow albedo offset (Dang)
+    k_sigma_orog                       = 0.0             ! [1]  Orographic albedo reduction scale (Dang)
+    sigma_orog_crit                    = 1000.0          ! [m]  Orographic roughness scale (Dang)
+    eps_air                            = 0.80            ! [1] Emissivity of air (graybody longwave)
+    longwave_scheme                    = "cloud_proxy"   ! Downwelling longwave if not prescribed: "graybody" | "cloud_proxy"
+    lw_clear_sky_transmissivity               = 0.718    ! [1]     Cloud proxy (Konzelmann 1994): clear-sky SW transmissivity at sea level, TOA 300 W m-2
+    lw_clear_sky_transmissivity_per_km        = 0.0298   ! [km-1]  Its increase with surface height
+    lw_clear_sky_transmissivity_insolation    = 0.0569   ! [1]     Its change per ln(TOA/300)
+    lw_cloud_transmission_coefficient         = 0.447    ! [1]     Cloud SW attenuation at sea level
+    lw_cloud_transmission_exponent            = 2.75     ! [1]     Cloud fraction = (attenuation deficit)^(1/exponent)
+    lw_cloud_transmission_decay_per_km        = 0.225    ! [km-1]  Decay of the cloud attenuation with surface height
+    lw_clear_sky_emissivity                   = 0.716    ! [1]     Clear-sky emissivity at T0
+    lw_clear_sky_emissivity_temperature_slope = 0.00239  ! [K-1]   Its change per K of T_air - T0
+    lw_overcast_emissivity                    = 0.952    ! [1]     Overcast emissivity at T0
+    lw_overcast_emissivity_temperature_slope  = 0.00362  ! [K-1]   Its change per K of T_air - T0
+    lw_cloud_emissivity_exponent              = 3.0      ! [1]     Weight of the overcast emissivity, n^exponent
+    lw_night_cloud_fraction                   = 0.85     ! [1]     Cloud fraction without a daily TOA
+    lw_emissivity_max                         = 1.0      ! [1]     Upper bound of the effective emissivity
+    eps_snow                           = 0.98            ! [1] Emissivity of snow
+    eps_ice                            = 0.98            ! [1] Emissivity of bare ice (seb_scheme = "semix" only)
+    sigma_sb                           = 5.670373e-8     ! [W m-2 K-4] Stefan-Boltzmann constant
+    low_density_densification          = "bessi"         ! "bessi" | "htessel" (selects the rho<550 branch only)
+/
+
+&itm_chion
+    trans_a            = 0.46     ! [1] Atmospheric transmissivity, intercept
+    trans_b            = 6e-5     ! [m-1] Transmissivity elevation slope
+    trans_c            = 0.01     ! [1] Unused by the active transmissivity form
+    itm_c              = -45.0    ! [W m-2] ITM offset
+    itm_t              = 10.0     ! [W m-2 K-1] ITM temperature coefficient
+    itm_b              = -2.0     ! [W m-2 deg-1] Latitude slope of itm_c
+    itm_lat0           = 65.0     ! [deg N] Reference latitude; |lat0| >= 90 disables
+    H_snow_max         = 5.0e3    ! Maximum allowed snowpack thickness [mm w.e.]
+    Pmaxfrac           = 0.6      ! Refreezing factor
+    H_snow_crit_desert = 10.0     ! [mm w.e.] Critical snow depth, PDDs <= 100
+    H_snow_crit_forest = 100.0    ! [mm w.e.] Critical snow depth, PDDs >= 1000
+    melt_crit          = 0.5      ! Critical melt rate to reduce snow albedo [mm/day]
+    alb_ocean          = 0.1      ! [1] Albedo of open ocean
+    alb_land           = 0.2      ! [1] Albedo of ice-free land
+    alb_forest         = 0.1      ! [1] Albedo of forest
+    alb_ice            = 0.31     ! [1] Albedo of bare ice
+    alb_snow_dry       = 0.8      ! [1] Albedo of dry snow
+    alb_snow_wet       = 0.65     ! [1] Albedo of wet snow
+    firn_fac           = 0.0266   ! [K (mm w.e. yr-1)-1] Firn warming per annual net refreezing
+/
+
+&marine_shelf
+    bmb_method      = "lin"                                   ! "pico", "anom", "lin", "quad", "quad-nl", "*-slope"
+    tf_method       = 1                                       ! 1: T_shlf-T_fp_shlf, 2: dT_shlf (needed by bmb_method="anom")
+    interp_depth    = "shlf"                                  ! "shlf", "bed", "const"
+    interp_method   = "interp"                                ! "mean", "layer", "interp" ! Same method is used for salinity
+    find_ocean      = True                                    ! Find which points are connected to open ocean (ie, ignore subglacial lakes)
+    restart         = "None"                                  ! Load fields from a restart file?
+    extrap_shlf     = False                                   ! Extrapolate ocean front values into the shelf
+    mask_ocean      = "zone:open_ocean"                       ! mask_ocn_ref: ocean (else land)
+    mask_deep_ocean = "~region:Greenland | zone:open_ocean"   ! mask_ocn_ref: deep ocean (c_deep), over ocean
+    mask_pico_deep  = "none"                                  ! pico only (bmb_method="pico"): bmb averaged with c_deep there
+    bmb_max         = 0.0                                     ! [m/a] Maximum allowed bmb value (eg, for no refreezing, set bmb_max=0.0)
+    c_deep          = -10.0                                   ! [m/yr] Melt rate in deep ocean, should be negative but not huge
+    depth_deep      = 500.0                                   ! [m] Depth at which deep ocean is assumed
+    depth_const     = 0.0                                     ! [m] Constant shelf depth for interp_depthconst
+    depth_min       = 1100.0                                  ! [m] interp_method=mean, min depth to include
+    depth_max       = 1500.0                                  ! [m] interp_method=mean, max depth to include
+    lambda1         = -0.0575                                 ! [degC PSU−1] Liquidus slope
+    lambda2         = 0.0832                                  ! [degC] Liquidus intercept
+    lambda3         = 7.59e-4                                 ! [degC m−1] Liquidus pressure coefficient
+    gamma_lin       = 630.0                                   ! [m/yr] Linear heat excange velocity. Favier et al., (2019) suggest 630.
+    gamma_quad      = 11100.0                                 ! [m/yr] Quadratic heat exchange velocity. Jourdain et al. (2020) suggest 11100.
+    gamma_quad_nl   = 14500.0                                 ! [m/yr] Quadratic non-local heat exchange velocity. Jourdain et al. (2020) suggest 14500.
+    gamma_prime     = 100.0                                   ! [-] Scalar when '*-slope' method is used
+    kappa_grz       = 10.0                                    ! [m/yr K-1] Heat flux coefficient [kappa*dT]
+    c_grz           = 1.0                                     ! [-] bmb_ref scalar [c_grz*bmb_ref]
+    f_grz_shlf      = 10.0                                    ! [-] Ratio of grz melt to shelf melt
+    grz_length      = 32.0                                    ! [km] Length scale of assumed grounding zone
+    use_obs         = False                                   ! Load obs for bmb_ref
+    obs_path        = "ice_data/{domain}/{grid_name}/{grid_name}_BMELT-R13.nc"
+    obs_name        = "bm_eq_reese"
+    obs_scale       = 1.0                                     ! [-] bmb_ref = obs_scale*bmb_obs
+    obs_lim         = 100.0                                   ! [m/yr] Maximum magnitude of bmb_ref
+/
+
+&coef_alpha
+    method           = "series"                          ! const|ramp-slope|ramp-time|ramp-time-step|sin|series|exp|PI42|H312b|H312PID|H321PID|PID1|derived
+    sigma            = 0.0                               ! [f] std. dev. of gaussian noise added to the coefficient
+    series_file      = "input/alpha_orbital_r2020.dat"   ! table (time, f) or netcdf file of the series
+    series_var       = ""                                ! variable of a netcdf series_file
+    series_time_name = "time"                            ! its time variable
+    norm_t0          = 0.0                               ! [yr] normalise: f = (S - S(t0))/(S(t1) - S(t0)), t one time or a window t0 t1 (the mean);
+    norm_t1          = -21e3                             ! [yr]   only when both are set in the par group (the values here are not used)
+    with_kill        = False                             ! stop the run once the response equilibrates at a bound
+    dt_init          = 0.0                               ! [yr] hold the forcing flat during this initial interval
+    dt_ramp          = 1000.0                            ! [yr] ramp/period length (ramp-time, ramp-time-step, sin)
+    dt_conv          = 1000.0                            ! [yr] convergence interval (ramp-time-step)
+    dt_ave           = 100.0                             ! [yr] averaging window of the response derivative (feedback, kill)
+    df_sign          = 1.0                               ! +1/-1 direction of the forcing change
+    tol              = 1.0                               ! response-rate tolerance (feedback, kill)
+    df_dt_max        = 0.0                               ! [f/yr] forcing rate (const/ramp-slope; maximum for feedback)
+    f_min            = 0.0                               ! [f] lower bound; the value of const (f_min + df_dt_max*t, clamped)
+    f_max            = 1.0                               ! [f] upper bound
+    f_conv           = 0.0                               ! [f] value held after convergence (ramp-time-step)
+    from             = ""                                ! air_anomaly: factor * mean sea-level air anomaly of the climate update over region;
+    factor           = 1.0                               ! [1] air_anomaly: value = factor * mean(tsl_ann - tsl_ann_ref)
+    region           = "all"                             ! air_anomaly: cells of the mean: "all" or a [regions] selection, e.g. "zone:open_ocean"
+    anomaly          = True                              ! obm_*: the box temperature minus its initial value (False: the temperature itself)
+    units            = "1"                               ! units label of coef_<name> in the 1D output
+    restart_every_df = 0.0                               ! [f] write a restart each time f moves by this much; 0 = off
+    win_t0           = 0.0                               ! [yr] window start
+    win_t1           = 0.0                               ! [yr] window end
+    win_taper        = 0.0                               ! [yr] ramp width inside the window edges
+    win_fac          = 1.0                               ! [1] factor on f - win_ref inside the window
+    win_ref          = 0.0                               ! [f] reference value of the scaling
+    win_above        = False                             ! apply only where f > win_ref
+/
+
+&coef_dTo
+    method           = "derived"       ! const|ramp-slope|ramp-time|ramp-time-step|sin|series|exp|PI42|H312b|H312PID|H321PID|PID1|derived
+    sigma            = 0.0             ! [f] std. dev. of gaussian noise added to the coefficient
+    series_file      = ""              ! table (time, f) or netcdf file of the series
+    series_var       = ""              ! variable of a netcdf series_file
+    series_time_name = "time"          ! its time variable
+    norm_t0          = 0.0             ! [yr] normalise: f = (S - S(t0))/(S(t1) - S(t0)), t one time or a window t0 t1 (the mean);
+    norm_t1          = 0.0             ! [yr]   only when both are set in the par group (the values here are not used)
+    with_kill        = False           ! stop the run once the response equilibrates at a bound
+    dt_init          = 0.0             ! [yr] hold the forcing flat during this initial interval
+    dt_ramp          = 1000.0          ! [yr] ramp/period length (ramp-time, ramp-time-step, sin)
+    dt_conv          = 1000.0          ! [yr] convergence interval (ramp-time-step)
+    dt_ave           = 100.0           ! [yr] averaging window of the response derivative (feedback, kill)
+    df_sign          = 1.0             ! +1/-1 direction of the forcing change
+    tol              = 1.0             ! response-rate tolerance (feedback, kill)
+    df_dt_max        = 0.0             ! [f/yr] forcing rate (const/ramp-slope; maximum for feedback)
+    f_min            = 0.0             ! [f] lower bound; the value of const (f_min + df_dt_max*t, clamped)
+    f_max            = 1.0             ! [f] upper bound
+    f_conv           = 0.0             ! [f] value held after convergence (ramp-time-step)
+    from             = "air_anomaly"   ! air_anomaly: factor * mean sea-level air anomaly of the climate update over region;
+    factor           = 0.25            ! [1] air_anomaly: value = factor * mean(tsl_ann - tsl_ann_ref)
+    region           = "all"           ! air_anomaly: cells of the mean: "all" or a [regions] selection, e.g. "zone:open_ocean"
+    anomaly          = True            ! obm_*: the box temperature minus its initial value (False: the temperature itself)
+    units            = "K"             ! units label of coef_<name> in the 1D output
+    restart_every_df = 0.0             ! [f] write a restart each time f moves by this much; 0 = off
+    win_t0           = 0.0             ! [yr] window start
+    win_t1           = 0.0             ! [yr] window end
+    win_taper        = 0.0             ! [yr] ramp width inside the window edges
+    win_fac          = 1.0             ! [1] factor on f - win_ref inside the window
+    win_ref          = 0.0             ! [f] reference value of the scaling
+    win_above        = False           ! apply only where f > win_ref
+/
+
+&term_lgm
+    coef    = "alpha"       ! the coefficient ([forcing] coefs); "" = the constant 1 (snapshots pattern)
+    pattern = "snapshots"   ! snapshots: f*(snap1 - snap0), or f*snap1 without snap0 (a given anomaly / ratio);
+    snap0   = "picontrol"   ! snapshots: the snapshot at coefficient 0 ([snapshot_<name>]); "" = none
+    snap1   = "lgm"         ! snapshots: the snapshot at coefficient 1
+    fields  = "tas" "pr"    ! the fields the term touches: tas, pr, to, so (explicit, all bound by its snapshots and the reference)
+    f_ta    = 1.0           ! [K]   uniform: gain on tas (and the pr factor)
+    f_to    = 1.0           ! [K]   uniform: gain on to
+    f_so    = 1.0           ! [psu] uniform: gain on so
+/
+
+&term_ocean
+    coef    = "dTo"       ! the coefficient ([forcing] coefs); "" = the constant 1 (snapshots pattern)
+    pattern = "uniform"   ! snapshots: f*(snap1 - snap0), or f*snap1 without snap0 (a given anomaly / ratio);
+    snap0   = ""          ! snapshots: the snapshot at coefficient 0 ([snapshot_<name>]); "" = none
+    snap1   = ""          ! snapshots: the snapshot at coefficient 1
+    fields  = "to"        ! the fields the term touches: tas, pr, to, so (explicit, all bound by its snapshots and the reference)
+    f_ta    = 1.0         ! [K]   uniform: gain on tas (and the pr factor)
+    f_to    = 1.0         ! [K]   uniform: gain on to
+    f_so    = 1.0         ! [psu] uniform: gain on so
+/
+
+&snapshot_pd
+    exp        = ""     ! experiment, the {exp} of its var_defs paths (lgm, piControl, ...)
+    monthly    = True   ! tas/pr monthly (else tas = [annual, season], pr annual)
+    clim_sigma = 0.0    ! [km] gaussian smoothing of the atmosphere at loading; 0 = none
+    ocn_sigma  = 0.0    ! [km] gaussian smoothing of the ocean at loading; 0 = none
+    tas_season = ""     ! season of the second tas group: jja | djf; "" = the summer of the hemisphere
+    tas        = "mar314_1961_1990_tas"
+    pr         = "mar314_1961_1990_sf" "mar314_1961_1990_rf"
+    zs         = "mar314_1961_1990_zs"
+    to         = "oras5_1981_2010_to"
+    so         = "oras5_1981_2010_so"
+/
+
+&snapshot_picontrol
+    exp        = "piControl"   ! experiment, the {exp} of its var_defs paths (lgm, piControl, ...)
+    monthly    = False         ! tas/pr monthly (else tas = [annual, season], pr annual)
+    clim_sigma = 50.0          ! [km] smoothing of the PMIP3 fields
+    ocn_sigma  = 0.0           ! [km] gaussian smoothing of the ocean at loading; 0 = none
+    tas_season = ""            ! season of the second tas group: jja | djf; "" = the summer of the hemisphere
+    tas        = "pmip3_mean_tas_ann" "pmip3_mean_tas_jja"
+    pr         = "pmip3_mean_pr_ann"
+    zs         = "pmip3_mean_zs"
+    to         = ""
+    so         = ""
+/
+
+&snapshot_lgm
+    exp        = "lgm"   ! experiment, the {exp} of its var_defs paths (lgm, piControl, ...)
+    monthly    = False   ! tas/pr monthly (else tas = [annual, season], pr annual)
+    clim_sigma = 50.0    ! [km] smoothing of the PMIP3 fields
+    ocn_sigma  = 0.0     ! [km] gaussian smoothing of the ocean at loading; 0 = none
+    tas_season = ""      ! season of the second tas group: jja | djf; "" = the summer of the hemisphere
+    tas        = "pmip3_mean_tas_ann" "pmip3_mean_tas_jja"
+    pr         = "pmip3_mean_pr_ann"
+    zs         = "pmip3_mean_zs"
+    to         = ""
+    so         = ""
+/
+
+&mar314_1961_1990_tas
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_SMB-MARv3.14-1961-1990.nc"
+    name     = "t2m"
+    units    = "K" "K"
+    scaling  = 1.0 0.0
+    time     = 0 0 0 0 1
+/
+
+&mar314_1961_1990_sf
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_SMB-MARv3.14-1961-1990.nc"
+    name     = "sf"
+    units    = "kg m-2 yr-1" "mm d-1"
+    scaling  = 2.73785e-3 0.0
+    time     = 0 0 0 0 1
+/
+
+&mar314_1961_1990_rf
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_SMB-MARv3.14-1961-1990.nc"
+    name     = "rf"
+    units    = "kg m-2 yr-1" "mm d-1"
+    scaling  = 2.73785e-3 0.0
+    time     = 0 0 0 0 1
+/
+
+&mar314_1961_1990_zs
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_SMB-MARv3.14-1961-1990.nc"
+    name     = "z_srf"
+    units    = "m" "m"
+    scaling  = 1.0 0.0
+    time     = 0 0 0 0 1
+/
+
+&oras5_1981_2010_to
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_Ocean-ORAS5-1981-2010.nc"
+    name     = "to"
+    units    = "degC" "K"
+    scaling  = 1.0 273.15
+    time     = 0 0 0 0 12
+    fill     = "nearest"
+/
+
+&oras5_1981_2010_so
+    filename = "fesmdata/{domain}/{grid_name}/{grid_name}_Ocean-ORAS5-1981-2010.nc"
+    name     = "so"
+    units    = "PSU" "PSU"
+    scaling  = 1.0 0.0
+    time     = 0 0 0 0 12
+    fill     = "nearest"
+/
+
+&pmip3_mean_tas_ann
+    filename = "fesmdata/Global/{grid_global}/{grid_global}_Paleoclimate-PMIP3-{exp}-mean.nc"
+    name     = "t2m_ann"
+    units    = "degC" "K"
+    scaling  = 1.0 273.15
+    time     = 0 0 0 0 1
+    remap    = "bilin"
+    grid_src = "{grid_global}"
+/
+
+&pmip3_mean_tas_jja
+    filename = "fesmdata/Global/{grid_global}/{grid_global}_Paleoclimate-PMIP3-{exp}-mean.nc"
+    name     = "t2m_jja"
+    units    = "degC" "K"
+    scaling  = 1.0 273.15
+    time     = 0 0 0 0 1
+    remap    = "bilin"
+    grid_src = "{grid_global}"
+/
+
+&pmip3_mean_pr_ann
+    filename = "fesmdata/Global/{grid_global}/{grid_global}_Paleoclimate-PMIP3-{exp}-mean.nc"
+    name     = "pr_ann"
+    units    = "mm d-1" "mm d-1"
+    scaling  = 1.0 0.0
+    time     = 0 0 0 0 1
+    remap    = "bilin"
+    grid_src = "{grid_global}"
+/
+
+&pmip3_mean_zs
+    filename = "fesmdata/Global/{grid_global}/{grid_global}_Paleoclimate-PMIP3-{exp}-mean.nc"
+    name     = "z_srf"
+    units    = "m" "m"
+    scaling  = 1.0 0.0
+    time     = 0 0 0 0 1
+    remap    = "bilin"
+    grid_src = "{grid_global}"
+/

@@ -112,6 +112,21 @@ INC_PLASTIC = -I${PLASTICROOT}/libplastic/include
 LIB_PLASTIC = -L${PLASTICROOT}/libplastic/include -lplastic ${LIB_LIS}
 PLASTIC_ARCHIVE = $(PLASTICROOT)/libplastic/include/libplastic.a
 
+# CISM (ice = cism): the Glissade dycore through its host interface cism_api (CISM fork
+# alex-robinson/CISM, branch kryos-api), a sibling checkout or symlink `cism`, built with CMake
+# by its own script (cism/builds/<machine>/<machine>-cmake.sh; docs/backend-cism.md), not by make.
+# CISM is an MPI code: kryos links the MPI libraries of CISM's wrapper (CISM_MPILIBS: OpenMPI's
+# --showme:link, else Intel MPI's -show without the compiler) and the BLAS that CISM's SLAP solvers
+# call (CISM_BLAS); build in CISM's environment
+# (source cism/builds/<machine>/<machine>-modules) and start kryos.x with srun -n 1.
+CISMROOT   = cism
+CISM_BUILD ?= $(CISMROOT)/builds/levante-intel
+CISM_MPIFC ?= mpif90
+CISM_MPILIBS ?= $(shell $(CISM_MPIFC) --showme:link 2> /dev/null || $(CISM_MPIFC) -show 2> /dev/null | cut -d' ' -f2-)
+CISM_BLAS  ?= -qmkl=sequential -Wl,-rpath,$(MKLROOT)/lib/intel64
+INC_CISM = -I$(CISM_BUILD)/fortran_mod_files
+CISM_ARCHIVE = $(CISM_BUILD)/lib/libglimmercismfortran.a
+
 # PaleoEmu (climate = paleoemu): the Fortran module paleoemu (fortran/ of
 # the PaleoEmu repository, a sibling checkout or symlink `PaleoEmu`),
 # libpaleoemu.a with paleoemu.mod. Serial, uses ncio of fesm-utils: build it
@@ -240,6 +255,17 @@ else
     test_skip += $(testdir)/test_ice_plastic.f90
 endif
 
+ifeq ($(cism), 1)
+    kryos_ice_cism_obj = $(objdir)/kryos_ice_cism.o
+    INC_BACKENDS   += $(INC_CISM)
+    LIB_BACKENDS   += $(CISM_ARCHIVE) $(CISM_MPILIBS) $(CISM_BLAS)
+    dep_archives   += $(CISM_ARCHIVE)
+    backend_roots  += $(CISMROOT)
+    build_info_libs += cism:$(CISMROOT)
+else
+    kryos_ice_cism_obj = $(objdir)/kryos_ice_cism_stub.o
+endif
+
 ifeq ($(paleoemu), 1)
     kryos_climate_paleoemu_obj = $(objdir)/kryos_climate_paleoemu.o
     INC_BACKENDS   += $(INC_PALEOEMU)
@@ -256,9 +282,6 @@ endif
 # Backends whose adapters arrive in later phases (design section 14).
 ifeq ($(rembo), 1)
     $(error rembo=1: the climate/rembo adapter does not exist yet (phase 2))
-endif
-ifeq ($(cism), 1)
-    $(error cism=1: the ice/cism adapter does not exist yet (phase 5))
 endif
 ifeq ($(pism), 1)
     $(error pism=1: the ice/pism adapter does not exist yet (phase 5))

@@ -33,6 +33,8 @@ website:
           - text: "---"
           - text: "PlasticIceSheet (ice)"
             href: backend-plastic.md
+          - text: "CISM (ice)"
+            href: backend-cism.md
           - text: "data (ice)"
             href: backend-data.md
           - text: "VILMA2 (solid Earth)"
