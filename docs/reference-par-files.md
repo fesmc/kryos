@@ -80,6 +80,7 @@ default-equal or dropped, with the reason. The converter needs the Julia project
 | Par file | Domains | Made | What it sets up |
 |---|---|---|---|
 | [kryos_Greenland_cism.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_Greenland_cism.nml) | Greenland (GRL-16KM) | by hand from `kryos_Greenland.nml` (marine_shelf's corrections in `[shelf_corr_grl]`) | The ice backend [CISM](backend-cism.md) in place of Yelmo (physics in `par/cism/GRL-16KM.config`), 1 kyr, restart bundle at 500 yr (Gate B) |
+| [kryos_Antarctica_cism.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_Antarctica_cism.nml) | Antarctica (hub ANT-16KM, ice ANT-32KM) | by hand from `kryos_Antarctica.nml` | The ice backend [CISM](backend-cism.md) in place of Yelmo with ice shelves and sub-shelf melt from `marine_shelf` (physics in `par/cism/ANT-32KM.config`), 1 kyr, restart bundle at 500 yr (Gate C) |
 
 ## par/gate/
 

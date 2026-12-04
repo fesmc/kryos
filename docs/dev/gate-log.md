@@ -706,3 +706,29 @@ first); (3) a start from memory wrote 0-based axes into CISM's files, so a conti
 velocity solve differed at round-off from the first step (found by hashing every array of the model before and after the
 first step; fixed in `glissade_nc_custom`); (4) OpenMPI 4.1.3 on albedo breaks CISM's periodic halo update (the dome stops
 at its first step, ifx and ifort, -O0 and -O2): the albedo build uses Intel MPI.
+
+## Phase 2, ice = cism: Gate C (2026-12-04)
+
+kryos `gate-c-cism` 3716eb3 (`kryos.x` of 9615215; CISM fork `kryos-api` 2cbf28f2), the stacks of Gates A and B.
+`par/kryos_Antarctica_cism.nml`: ice on ANT-32KM (CISM, one rank), `marine_shelf` on ANT-16KM, 0 to 1000 yr, bundle at
+500 yr, continued to 1000 yr. Scripts `kryos-work/cism-smoke/gateC.sh` (and on albedo scratch).
+Levante **PASS** (full 55 min, cont 26 min); albedo **PASS** (full 69 min, cont 33 min); the numbers below agree on both
+machines to the digits printed.
+(a) Runs: 0 of 1003 velocity solves unconverged. Grounded area 12.07 → 12.68·10⁶ km², floating 2.25 → 1.44·10⁶ km²
+(most of the floating loss in the first 200 yr), M_ice 2.3906·10⁷ → 2.2554·10⁷ Gt (no calibration).
+(b) Melt exchange at 1000 yr: on the 1050 fully floating cells where CISM melts, `bmlt_float`·ρ_i equals the import
+`bmb_shlf` to 5·10⁻⁸ (relative). Reported: on 715 partly grounded cells the melt is the import × (1 − `f_ground_cell`)
+of the start of the last step (implied change of `f_ground_cell` in the step ≤ 6·10⁻³); 58 thin front cells (median
+1.4 m), ice-free at the start of the step, get none (import there −443 Gt/yr). CISM total −1553 Gt/yr; the shelf's own sum
+over floating ice of the hub (16 km) −1485 Gt/yr. The 16 → 32 km regrid conserves the shelf's field to 0.9 % (nearly all
+of it melt over open ocean, which no ice receives).
+(c) Mass budget: Σ(smb + bmb + cmb) − Σ mb_net ≤ 3.5·10⁻⁶ of Σ smb.
+(d) chunk == cont bit for bit: the 25 files of the 1000-yr bundle and the output files at their common times
+(`forcing_ts.nc` has none: full holds t = 0, cont t = 500).
+Found on the way: (1) the regridded BedMachine leaves thin floating patches off the coast; the first velocity solve
+aborts on CFL at t = 0 (`calve_at_startup`); (2) with CISM's absolute residual target 41 of 42 Picard solves stopped at
+50 iterations (errors to 0.047; 100 iterations, accelerated Picard and the power law did not help; accelerated Picard
+with the relative residual converged every step, 63 s per 20 yr); (3) `grounding_line_bmlt = none` (default) applied
+85 % of the melt delivered to floating ice at 1000 yr, missing 503 of 782 partly grounded cells
+(`floating_fraction`: 97 %, the rest the front cells of (b)); (4) the shelf's output file holds `bmb_shlf` in m ice/yr,
+its export × ρ_i in kg m⁻² yr⁻¹.

@@ -137,7 +137,8 @@ Switches:
 | `fastisostasy` | 1 | geo backend `fastisostasy`; off: stub |
 | `chion` | 1 | surface backend `chion`; off: stub |
 | `paleoemu` | 0 | climate backend `paleoemu`: `PaleoEmu/fortran/build/libpaleoemu.a`, built by `make kryos` with kryos' compiler and fesm-utils; off: stub, `test_climate_paleoemu` not built |
-| `cism`, `pism`, `rembo` | 0 | stop: the adapters do not exist yet |
+| `cism` | 0 | ice backend [`cism`](backend-cism.md): CISM's library from `CISM_BUILD` (built by CISM's CMake script), the MPI of `CISM_MPIFC` (`CISM_MPILIBS`) and MKL (`CISM_BLAS`); off: stub |
+| `pism`, `rembo` | 0 | stop: the adapters do not exist yet |
 
 Build notes:
 

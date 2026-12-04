@@ -36,8 +36,12 @@ restart files. The design and its decisions are in
 - **Source:** [`src/backends/ice/kryos_ice_cism.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/kryos_ice_cism.f90);
   the API: `cism_api/cism_api.F90` of the fork, tested against `cism_driver` by
   `tests/cism_api/run_tests.sh` (bit for bit, restart round trips).
-- **Par file:** `par/kryos_Greenland_cism.nml` with the CISM physics in
-  `par/cism/GRL-16KM.config`.
+- **Par files:** `par/kryos_Greenland_cism.nml` with the CISM physics in
+  `par/cism/GRL-16KM.config` (no floating ice: `float_zero`); `par/kryos_Antarctica_cism.nml`
+  (ice on ANT-32KM, sub-shelf melt from `marine_shelf`) with `par/cism/ANT-32KM.config`: ice
+  shelves, the calving front held at its initial position (`grid_mask`), Schoof friction with a
+  Coulomb coefficient by bed elevation, sub-shelf melt weighted by the floating fraction
+  (`grounding_line_bmlt = floating_fraction`).
 
 ## What kryos sets and what CISM's config sets
 
@@ -94,6 +98,16 @@ each scheduled time, with the variables of `cism_vars` (CISM's names). The defau
 
 - One MPI rank: CISM in kryos is serial. Fine at 16–32 km.
 - A fatal error in CISM stops the process (`mpi_abort`), as Yelmo's do.
+- Floating ice needs two settings on a regridded topography (ANT-32KM): `calve_at_startup = .true.`
+  removes the icebergs (thin floating patches with no grounded ice to hold them) before the first
+  velocity solve, which is singular there; and `nonlinear_method = accelerated_picard` with
+  `nonlinear_residual = relative_l2norm`, since CISM's absolute target (`l2norm`, 10⁻⁴) is not met
+  on the larger domain (the velocity solve then stops at `nonlinear_maxiters` every step).
+- Sub-shelf melt reaches CISM's floating ice as imported, but CISM decides where it applies:
+  `grounding_line_bmlt = floating_fraction` (with `grounding_line_param = deluxe`) weights it by
+  1 − `f_ground_cell`; the default `none` zeroes it in every cell grounded at its centre (on
+  ANT-32KM half the melt delivered to floating ice). Cells ice-free at the start of a CISM step
+  get no melt in that step (thin front cells refilled by advection).
 - CISM's `trough` branch moves fast: pin the fork's commit and rerun `tests/cism_api` on a bump.
 - No thermal forcing (`tf_shlf`) yet: sub-shelf melt comes in as `bmb_shlf`.
 - An exact continuation needs zero velocities on the grid's edge: CISM's restart file holds the

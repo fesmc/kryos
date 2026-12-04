@@ -275,3 +275,18 @@ where possible.
 
 Gate B (GRL-16KM, 1 kyr, restart bundle at 500 yr; Levante `kryos-work/cism-smoke/gateB.sh`, albedo
 the same on scratch): see the gate log entry.
+
+Gate C (ANT-32KM with ice shelves, sub-shelf melt `bmb_shlf` from `marine_shelf` on ANT-16KM, 1 kyr,
+restart bundle at 500 yr; `par/kryos_Antarctica_cism.nml`, `par/cism/ANT-32KM.config`; Levante
+`kryos-work/cism-smoke/gateC.sh`, albedo the same on scratch): see the gate log entry. The config
+is a technical setup, not a calibrated one: calving front held at its initial position (`grid_mask`),
+Schoof friction with a Coulomb coefficient by bed elevation (0.05 at −700 m to 0.5 at +500 m),
+`global_bc = no_ice`. Floating ice needed three settings, none in the adapter:
+`calve_at_startup` (the regridded topography leaves thin floating patches with no grounded ice to
+hold them; the first velocity solve is singular there, CFL abort at t = 0);
+`accelerated_picard` with `relative_l2norm` (with CISM's absolute target, hard-coded at 10⁻⁴, 41 of
+42 velocity solves stopped at `nonlinear_maxiters`; sliding law not the cause); and
+`grounding_line_bmlt = floating_fraction` (the default zeroes melt in partly grounded cells).
+The check of the melt exchange is pointwise: CISM weights the melt with `f_ground_cell` of the
+geometry at the start of its last step, while its output holds the geometry at the end, so sums
+over floating ice do not close from the output files.
