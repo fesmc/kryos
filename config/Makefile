@@ -154,6 +154,10 @@ $(VILMA_ARCHIVE): $(FESMUTILS_ARCHIVE) $(SHTNS_ARCHIVE) FORCE
 $(PLASTIC_ARCHIVE): $(FESMUTILS_ARCHIVE) $(LIS_ARCHIVE) FORCE
 	$(MAKE) -j1 -C $(PLASTICROOT) static openmp=$(openmp) lis=1 FESMUTILSROOT=$(abspath $(FESMUTILSROOT))
 
+# CISM: built by its own CMake script, not here (config/common.mk)
+$(CISM_ARCHIVE):
+	$(error $(CISM_ARCHIVE) is missing: build CISM with $(CISMROOT)/builds/<machine>/<machine>-cmake.sh (docs/backend-cism.md))
+
 # PaleoEmu: serial, with kryos' compiler and fesm-utils (its ncio)
 $(PALEOEMU_ARCHIVE): $(FESMUTILS_ARCHIVE) FORCE
 	$(MAKE) -j1 -C $(PALEOEMUROOT)/fortran FC="$(FC)" FESMUTILS=$(abspath $(FESMUTILSLIBDIR))
