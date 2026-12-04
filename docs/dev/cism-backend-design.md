@@ -1,7 +1,7 @@
 # CISM as an ice backend: API and adapter
 
-Status: decided 2026-12-03 (section 8) and implemented: CISM fork `alex-robinson/CISM` branch
-`kryos-api`, kryos branch `ice-cism`; user documentation in [backend-cism.md](../backend-cism.md).
+Status: decided 2026-12-03 (section 8) and implemented: CISM fork `fesmc/CISM` (moved from
+`alex-robinson/CISM` on 2026-12-04) branch `kryos-api`, kryos branch `ice-cism`; user documentation in [backend-cism.md](../backend-cism.md).
 Section 9 records what was built where it differs from the proposal. Supersedes the CISM part of
 yelmox `docs/_cism-backend-plan.md` (written against CISM 71291a4, before the
 glissade/glide split) and implements phase 2 plan row 5 (`ice = cism`). Design

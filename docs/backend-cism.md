@@ -5,17 +5,18 @@ title: "CISM"
 The ice backend `cism` runs the Glissade dycore of the Community Ice Sheet Model
 ([CISM](https://github.com/ESCOMP/CISM)) as the ice of a domain. kryos drives it through
 `cism_api`, a host interface in the CISM fork
-[alex-robinson/CISM](https://github.com/alex-robinson/CISM), branch `kryos-api` (based on
+[fesmc/CISM](https://github.com/fesmc/CISM), branch `kryos-api` (based on
 `trough`): initialise from fields in memory or from a CISM restart file, set the forcing and
 the bed, run to a time, read the state and the mean mass fluxes, write CISM's own output and
-restart files. The design and its decisions are in
+restart files. The fork changes CISM as little as possible (the host interface in its own
+module `cism_api`), so that it follows upstream. The design and its decisions are in
 [docs/dev/cism-backend-design.md](dev/cism-backend-design.md).
 
 - **Build:** `cism=1`. `config/common.mk` expects a checkout or symlink `cism` (the fork, branch
   `kryos-api`) built by CISM's own CMake script, not by `make`:
 
   ```bash
-  git clone -b kryos-api https://github.com/alex-robinson/CISM.git cism
+  git clone -b kryos-api https://github.com/fesmc/CISM.git cism
   cd cism/builds/levante-intel && bash levante-intel-cmake.sh ../.. && source levante-intel-modules && make -j 8
   ```
 
