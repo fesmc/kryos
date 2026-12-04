@@ -43,6 +43,9 @@ module `cism_api`), so that it follows upstream. The design and its decisions ar
   shelves, the calving front held at its initial position (`grid_mask`), Schoof friction with a
   Coulomb coefficient by bed elevation, sub-shelf melt weighted by the floating fraction
   (`grounding_line_bmlt = floating_fraction`).
+  `runme` copies `par/cism` into each run folder (`dir-special` in `.runme/info.json`), so a run
+  keeps the config it ran with. `-p` does not reach CISM's options: a variant is a new file in
+  `par/cism/` (design: [section 10](dev/cism-backend-design.md#10-open-decisions-cism-parameters)).
 
 ## What kryos sets and what CISM's config sets
 

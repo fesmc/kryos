@@ -23,7 +23,7 @@
 
     "par_library"  : [],
 
-    "dir-special" : {},
+    "dir-special" : {"par/cism" : "par/cism"},
 
     "links" :
         ["input", "fesmdata", "kryos_data", "maps", "ice_data", "isostasy_data"]
