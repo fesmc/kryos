@@ -13,7 +13,8 @@ module `cism_api`), so that it follows upstream. The design and its decisions ar
 [docs/dev/cism-backend-design.md](dev/cism-backend-design.md).
 
 - **Build:** `cism=1`. `config/common.mk` expects a checkout or symlink `cism` (the fork, branch
-  `kryos-api`) built by CISM's own CMake script, not by `make`:
+  `kryos-api`) built by CISM's own CMake script, not by `make` (`configme install kryos` offers to
+  clone it at the commit `.configme/manifest.toml` pins):
 
   ```bash
   git clone -b kryos-api https://github.com/fesmc/CISM.git cism
