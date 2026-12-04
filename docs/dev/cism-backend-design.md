@@ -290,3 +290,31 @@ hold them; the first velocity solve is singular there, CFL abort at t = 0);
 The check of the melt exchange is pointwise: CISM weights the melt with `f_ground_cell` of the
 geometry at the start of its last step, while its output holds the geometry at the end, so sums
 over floating ice do not close from the output files.
+
+## 10. Open decisions: CISM parameters
+
+Status 2026-12-04: open. Today each ice instance names one CISM config file (`config` in its
+instance group, e.g. `par/cism/ANT-32KM.config`); kryos sets grid, time and output in memory, the
+file sets the physics. `runme` copies `par/cism` into the run folder (`dir-special`), but `-p` and
+ensemble sampling do not reach CISM's options: runme reads namelist, TOML, JSON and `.jl`, with
+one level of groups (`group.name`), and CISM's `[section] key = value` files are none of these.
+A variant is therefore a new config file.
+
+The question is where per-domain CISM parameters live, given that Yelmo's sit in namelist groups
+per domain while CISM has one file per domain:
+
+- **A. runme reads CISM's format** (a new file type). `-p` and sampling would work on the file,
+  but two CISM instances (NH and ANT) have the same sections, which collide in runme's flat
+  namespace without a per-file prefix.
+- **B. Namelist groups in the kryos par file** (e.g. `&cism_ant_basal_physics`), which the adapter
+  writes into CISM's config in memory before `cism_init`, as it does for grid, time and output.
+  runme needs no change; groups are per domain; no change to CISM's core. Limits: CISM option
+  names must be valid namelist names, and the adapter must know which options it passes.
+- **C. A backend-agnostic set** of the calibrated parameters (friction law and coefficients,
+  enhancement, calving, melt scaling), mapped to Yelmo or CISM by each adapter. Only some map
+  one to one (functional forms and units differ), so this is at most a small set on top of A or B.
+
+Policy that constrains all three: the fork `fesmc/CISM` changes CISM as little as possible,
+preferably only in `cism_api`, so that it follows upstream `trough`. Packaging is decided:
+configme clones CISM (package `cism`, clone-only, `clone_policy = "prompt"`) at the commit the
+kryos manifest pins; CISM builds with its own CMake scripts; Gate A reruns on every bump.
