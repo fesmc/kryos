@@ -115,12 +115,14 @@ PLASTIC_ARCHIVE = $(PLASTICROOT)/libplastic/include/libplastic.a
 # CISM (ice = cism): the Glissade dycore through its host interface cism_api (CISM fork
 # alex-robinson/CISM, branch kryos-api), a sibling checkout or symlink `cism`, built with CMake
 # by its own script (cism/builds/<machine>/<machine>-cmake.sh; docs/backend-cism.md), not by make.
-# CISM is an MPI code: kryos links the MPI libraries of CISM's wrapper (CISM_MPIFC --showme:link,
-# OpenMPI) and the BLAS that CISM's SLAP solvers call (CISM_BLAS); build in CISM's environment
+# CISM is an MPI code: kryos links the MPI libraries of CISM's wrapper (CISM_MPILIBS: OpenMPI's
+# --showme:link, else Intel MPI's -show without the compiler) and the BLAS that CISM's SLAP solvers
+# call (CISM_BLAS); build in CISM's environment
 # (source cism/builds/<machine>/<machine>-modules) and start kryos.x with srun -n 1.
 CISMROOT   = cism
 CISM_BUILD ?= $(CISMROOT)/builds/levante-intel
 CISM_MPIFC ?= mpif90
+CISM_MPILIBS ?= $(shell $(CISM_MPIFC) --showme:link 2> /dev/null || $(CISM_MPIFC) -show 2> /dev/null | cut -d' ' -f2-)
 CISM_BLAS  ?= -qmkl=sequential -Wl,-rpath,$(MKLROOT)/lib/intel64
 INC_CISM = -I$(CISM_BUILD)/fortran_mod_files
 CISM_ARCHIVE = $(CISM_BUILD)/lib/libglimmercismfortran.a
@@ -256,7 +258,7 @@ endif
 ifeq ($(cism), 1)
     kryos_ice_cism_obj = $(objdir)/kryos_ice_cism.o
     INC_BACKENDS   += $(INC_CISM)
-    LIB_BACKENDS   += $(CISM_ARCHIVE) $(shell $(CISM_MPIFC) --showme:link) $(CISM_BLAS)
+    LIB_BACKENDS   += $(CISM_ARCHIVE) $(CISM_MPILIBS) $(CISM_BLAS)
     dep_archives   += $(CISM_ARCHIVE)
     backend_roots  += $(CISMROOT)
     build_info_libs += cism:$(CISMROOT)
