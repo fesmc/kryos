@@ -3,7 +3,8 @@
 # main), except fesm-utils at phase0-kryos (the fesm-utils additions kryos needs,
 # design section 12, not yet merged to dev), yelmo at dev (the till_cf fields of
 # the Yelmo adapter; input/ is synchronised with it, make input-check) and chion
-# at main (ahead of its stable); a tagged release pins the dependency tags.
+# at main (ahead of its stable) and cism at a commit of fesmc/CISM kryos-api; a tagged release
+# pins the dependency tags.
 package = "kryos"
 deps = [
     "fesm-utils:phase0-kryos",
@@ -14,4 +15,5 @@ deps = [
     "vilma2:main",
     "PaleoEmu:main",
     "PlasticIceSheet:main",
+    "cism:2cbf28f2b167ff4e29ff8bf47cc76801f6cd903e",   # fesmc/CISM kryos-api, clone-only (install asks); built by its own CMake script; Gate A on every bump
 ]

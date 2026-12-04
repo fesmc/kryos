@@ -113,7 +113,7 @@ LIB_PLASTIC = -L${PLASTICROOT}/libplastic/include -lplastic ${LIB_LIS}
 PLASTIC_ARCHIVE = $(PLASTICROOT)/libplastic/include/libplastic.a
 
 # CISM (ice = cism): the Glissade dycore through its host interface cism_api (CISM fork
-# alex-robinson/CISM, branch kryos-api), a sibling checkout or symlink `cism`, built with CMake
+# fesmc/CISM, branch kryos-api), a sibling checkout or symlink `cism`, built with CMake
 # by its own script (cism/builds/<machine>/<machine>-cmake.sh; docs/backend-cism.md), not by make.
 # CISM is an MPI code: kryos links the MPI libraries of CISM's wrapper (CISM_MPILIBS: OpenMPI's
 # --showme:link, else Intel MPI's -show without the compiler) and the BLAS that CISM's SLAP solvers

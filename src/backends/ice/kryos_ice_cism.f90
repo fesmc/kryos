@@ -1,7 +1,7 @@
 module kryos_ice_cism
     ! ice backend CISM (Glissade), built with cism=1; otherwise kryos_ice_cism_stub.f90 provides this
     ! module (docs/backend-cism.md, docs/dev/cism-backend-design.md). Goes through cism_api only, the
-    ! host interface of the CISM fork (alex-robinson/CISM, branch kryos-api); never model%... itself.
+    ! host interface of the CISM fork (fesmc/CISM, branch kryos-api); never model%... itself.
     !
     ! CISM's config file (instance key `config`) gives the physics; kryos sets the grid ([grid] ewn nsn
     ! dew dns), the time step ([time] dt = dt_cism), the start time and the output file. The initial
