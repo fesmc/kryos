@@ -75,6 +75,12 @@ Each converted file has its report next to it (`par/kryos_<domain>_conversion.md
 default-equal or dropped, with the reason. The converter needs the Julia project of `tools/`; see
 [Tools](https://github.com/awi-esc/ice-earth-recon/blob/main/docs/reference-tools.md).
 
+## The CISM configuration
+
+| Par file | Domains | Made | What it sets up |
+|---|---|---|---|
+| [kryos_Greenland_cism.nml](https://github.com/fesmc/kryos/blob/main/par/kryos_Greenland_cism.nml) | Greenland (GRL-16KM) | by hand from `kryos_Greenland.nml` (marine_shelf's corrections in `[shelf_corr_grl]`) | The ice backend [CISM](backend-cism.md) in place of Yelmo (physics in `par/cism/GRL-16KM.config`), 1 kyr, restart bundle at 500 yr (Gate B) |
+
 ## par/gate/
 
 The files of the regression gates (yelmox against kryos, phase by phase; [Developer notes](developer-notes.md)).

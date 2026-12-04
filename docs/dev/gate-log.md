@@ -685,3 +685,24 @@ G3: (i) 1.3e-12, (ii) 2.0e-15, (iii) 1.8e-14, (iv) host part 9.9e-8 (series) / 9
 Lost cells: 1495 at 0 ka (base 956), per interval uplift 47-99 % from -16 ka; gained cells subside 99.0-99.6 %; slope sign expected in 36 of 40 intervals. VILMA2 against FastIsostasy with the file curve: -0.5 m of V_sle at 0 ka.
 
 G5 closed (2026-10-31): PASS on the plan's criteria (no stop, G3 budgets, signs of `dz_bed` under gain and local loss). The coupling's response to a large prescribed ice loss is covered by G2b (PaleoMIST replay, lost-cell uplift 0.93-1.00, within 0.03 of the standalone). That ANT grows under the G5 forcing (alpha-weighted LGM anomaly, `dTo`) is a forcing and calibration question for the science runs, not a coupling one.
+
+## Phase 2, ice = cism: Gates A and B (2026-12-04)
+
+Design and as built: [cism-backend-design.md](cism-backend-design.md). CISM fork `alex-robinson/CISM` `kryos-api` 2cbf28f2,
+kryos `ice-cism` 9615215. Levante stack `kryos-work/stacks/cism` (ifx 2023.2, OpenMPI 5.0.8); albedo on scratch
+`/albedo/scratch/user/alrobi001/kryos-cism` (ifx 2024.0, Intel MPI 2021.6). Scripts in `kryos-work/cism-smoke`.
+Gate A (`tests/cism_api/run_tests.sh`, dome DIVA 10 yr): **PASS** on both machines; API == `cism_driver`, with the setters
+every step, restart in a new process and in the same process, all bit for bit (21 variables).
+Gate B (`par/kryos_Greenland_cism.nml`, GRL-16KM, 0 to 1000 yr, bundle at 500 yr, continued to 1000 yr): Levante **PASS**,
+chunk == cont bit for bit in the 26 files of the 1000-yr bundle and the 14 output files at their common times; full 33 min,
+cont 13 min (one rank). Albedo **PASS** likewise (40 of 40 files; full 39 min, cont 15 min); its budget and M_ice equal
+Levante's to the 4 to 5 digits printed.
+Mass budget: Σ(smb + bmb + cmb) − Σ mb_net is 4.5–4.9·10⁻⁴ of Σ smb (the ice `no_ice` removes at the grid's edge, in no
+flux; decision 2b: documented, not tracked). M_ice 2.7087·10⁶ to 2.7643·10⁶ Gt over the kyr (constant power-law friction,
+no calibration). `cism=0` (stub) builds; kryos.x then holds no CISM symbol.
+Found on the way: (1) with `global_bc = outflow` and ice on the grid's edge the edge velocities are not in CISM's restart
+file (now `no_ice`); (2) `glissade_finalise` wrote output records the host had not asked for (`cism_end` closes the files
+first); (3) a start from memory wrote 0-based axes into CISM's files, so a continuation ran on other coordinates and the
+velocity solve differed at round-off from the first step (found by hashing every array of the model before and after the
+first step; fixed in `glissade_nc_custom`); (4) OpenMPI 4.1.3 on albedo breaks CISM's periodic halo update (the dome stops
+at its first step, ifx and ifort, -O0 and -O2): the albedo build uses Intel MPI.

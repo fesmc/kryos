@@ -1,0 +1,106 @@
+---
+title: "CISM"
+---
+
+The ice backend `cism` runs the Glissade dycore of the Community Ice Sheet Model
+([CISM](https://github.com/ESCOMP/CISM)) as the ice of a domain. kryos drives it through
+`cism_api`, a host interface in the CISM fork
+[alex-robinson/CISM](https://github.com/alex-robinson/CISM), branch `kryos-api` (based on
+`trough`): initialise from fields in memory or from a CISM restart file, set the forcing and
+the bed, run to a time, read the state and the mean mass fluxes, write CISM's own output and
+restart files. The design and its decisions are in
+[docs/dev/cism-backend-design.md](dev/cism-backend-design.md).
+
+- **Build:** `cism=1`. `config/common.mk` expects a checkout or symlink `cism` (the fork, branch
+  `kryos-api`) built by CISM's own CMake script, not by `make`:
+
+  ```bash
+  git clone -b kryos-api https://github.com/alex-robinson/CISM.git cism
+  cd cism/builds/levante-intel && bash levante-intel-cmake.sh ../.. && source levante-intel-modules && make -j 8
+  ```
+
+  Then build kryos in the same environment (`source cism/builds/levante-intel/levante-intel-modules`):
+  `make kryos cism=1 yelmo=0`. CISM is an MPI code: kryos links the MPI libraries of CISM's
+  `mpif90` (`CISM_MPIFC`; `CISM_MPILIBS` is its link line, from OpenMPI or Intel MPI) and MKL
+  for the BLAS of CISM's SLAP solvers (`CISM_BLAS`); the build directory is `CISM_BUILD`
+  (default `cism/builds/levante-intel`). Start `kryos.x` with `srun -n 1`. CISM runs on one
+  rank; OpenMP in kryos is unaffected.
+- **albedo:** the same with `cism/builds/albedo-intel` (ifx 2024.0, Intel MPI 2021.6) and
+  `make kryos cism=1 yelmo=0 CISM_BUILD=cism/builds/albedo-intel`. Not OpenMPI 4.1.3: with it
+  CISM's periodic halo update writes wrong values (the dome test stops at its first step).
+- **Select:** `backend = "cism"` in the ice instance group of a domain; the keys are those of
+  the template `[ice_cism]` in
+  [`input/kryos_defaults.nml`](https://github.com/fesmc/kryos/blob/main/input/kryos_defaults.nml):
+  `config` (CISM config file, `{domain}` and `{grid_name}` replaced), `dt_cism` (CISM time step
+  [yr]), `out_cism` (schedule of CISM's output file) and `cism_vars` (its variables).
+- **Source:** [`src/backends/ice/kryos_ice_cism.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/kryos_ice_cism.f90);
+  the API: `cism_api/cism_api.F90` of the fork, tested against `cism_driver` by
+  `tests/cism_api/run_tests.sh` (bit for bit, restart round trips).
+- **Par file:** `par/kryos_Greenland_cism.nml` with the CISM physics in
+  `par/cism/GRL-16KM.config`.
+
+## What kryos sets and what CISM's config sets
+
+CISM's config file holds the physics (velocity solver, sliding, calving, thermal model, ...).
+kryos sets, overriding the file: the grid (`[grid] ewn nsn dew dns`, the instance grid), the
+time (`[time] tstart dt tend`) and the output file (`[CF output] name frequency variables`, when
+`out_cism` is scheduled). The initial fields come from kryos in memory, so the config file has no
+`[CF input]`. The config file must set `smb_input_units = mm_we_per_yr` (`[climate]`) and
+`bmlt_float_method = file` (`[basal_melt]`); `geothermal_method = file` (`[geothermal]`) uses
+the imported `Q_geo`.
+
+## Exchange
+
+| kryos | CISM | conversion |
+|---|---|---|
+| `smb` [kg m⁻² yr⁻¹] | `smb` [mm w.e. yr⁻¹] | none |
+| `T_srf` [K] | `artm` [°C] | − 273.15 |
+| `bmb_shlf` [kg m⁻² yr⁻¹], + = gain | `bmlt_float` [m ice yr⁻¹], + = melt | −bmb_shlf / ρ_i |
+| `Q_geo` [W m⁻²], + = into the ice | `bheatflx` [W m⁻²], + = down | sign |
+| `z_bed`, `z_sl` [m] | `topg`, `eus` | `topg = z_bed − z_sl`, `eus = 0` |
+| exports `H_ice`, `f_grnd`, `f_ice` | `thck`, `f_ground_cell`, `thck > 0` | — |
+| exports `z_bed`, `z_srf` | `topg`, `usrf` | `+ z_sl` |
+| exports `dHidt`, `smb`, `bmb`, `cmb`, `mb_net` (MEAN) | mean fluxes of the last `cism_run` | × ρ_i; `bmb` = −melt; `cmb` = −(calving + removal + lateral melt); `mb_net` = ρ_i dHidt |
+| export `M_ice` [Gt] | Σ thck dx dy ρ_i | — |
+
+ρ_i is CISM's ice density (`[constants] rhoi`, default 910 kg m⁻³). Sea level enters CISM as a
+shifted bed (`eus = 0`): only the gradient of `z_sl` acts on the ice, which is the same
+dynamics as `eus = z_sl` for a uniform sea level; CISM's own files then show `topg` relative
+to the local sea level. The static exports are the reference topography (`z_bed_ref`,
+`H_ice_ref`, `H_ice_pd`) and `footprint` = 1 on the whole grid. `flotation` is binary with
+CISM's densities (ρ_i H ≥ ρ_o (z_sl − z_bed)); the export `f_grnd` is CISM's own grounded
+fraction.
+
+## Initialisation and restart
+
+`init` starts CISM from the reference topography of the instance grid. At `PASS_GEOMETRY` the
+bed and sea level of geo go in and the diagnostic solve runs. At `PASS_STATE` (after the
+boundary is prepared) CISM is started again from its current thickness with the surface
+temperature, smb and heat flux, so that its temperature is initialised from them, as Yelmo's
+state is initialised from its boundary. Every step: `prepare` sets the forcing and the bed,
+`update` runs CISM from t0 to t1, which must be a whole number of `dt_cism`.
+
+`restart_write` writes CISM's restart file `<instance>_restart.nc` in the bundle;
+`restart_read` ends the instance and starts CISM again from that file (a continuation is bit
+for bit; see Gate B in the design document).
+
+## Output
+
+Stream `cism` (`out_cism`): CISM's own file `<instance>_cism.nc` in the run folder, a record at
+each scheduled time, with the variables of `cism_vars` (CISM's names). The default writer
+(`out_2D`, `out_1D`) writes the exports as for any backend. CISM's log goes to `cism.log`.
+
+## Limits
+
+- One MPI rank: CISM in kryos is serial. Fine at 16–32 km.
+- A fatal error in CISM stops the process (`mpi_abort`), as Yelmo's do.
+- CISM's `trough` branch moves fast: pin the fork's commit and rerun `tests/cism_api` on a bump.
+- No thermal forcing (`tf_shlf`) yet: sub-shelf melt comes in as `bmb_shlf`.
+- An exact continuation needs zero velocities on the grid's edge: CISM's restart file holds the
+  velocities on the inner vertices only. A grid with ice on its edge needs `global_bc = no_ice`
+  (as `GRL-16KM.config`) or `no_penetration` with `restart_extend_velo = .true.`; with `outflow`
+  a continuation differs from the uninterrupted run in the edge cells.
+- The ice CISM removes at the grid's edge (`no_ice`: the cells next to the edge are kept ice free;
+  `outflow`: ice that leaves the grid) is in no flux: `smb + bmb + cmb` misses it, `mb_net`
+  (ρ_i dH/dt) and `M_ice` hold it. On GRL-16KM with `no_ice`, Σ(smb + bmb + cmb) − Σ mb_net is
+  about 5·10⁻⁴ of Σ smb (Gate B). CISM does not track it (a TODO in `glissade.F90`).
