@@ -15,5 +15,5 @@ deps = [
     "vilma2:main",
     "PaleoEmu:main",
     "PlasticIceSheet:main",
-    "cism:2cbf28f2b167ff4e29ff8bf47cc76801f6cd903e",   # fesmc/CISM kryos-api, clone-only (install asks); built by its own CMake script; Gate A on every bump
+    "cism:9f9eb48394d9fd3680b8a7bb549fa70a78931f00",   # fesmc/CISM kryos-api, clone-only (install asks); built by its own CMake script; Gate A on every bump
 ]

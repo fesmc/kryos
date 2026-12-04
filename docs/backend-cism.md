@@ -33,30 +33,51 @@ module `cism_api`), so that it follows upstream. The design and its decisions ar
 - **Select:** `backend = "cism"` in the ice instance group of a domain; the keys are those of
   the template `[ice_cism]` in
   [`input/kryos_defaults.nml`](https://github.com/fesmc/kryos/blob/main/input/kryos_defaults.nml):
-  `config` (CISM config file, `{domain}` and `{grid_name}` replaced), `dt_cism` (CISM time step
-  [yr]), `out_cism` (schedule of CISM's output file) and `cism_vars` (its variables).
+  `config` (CISM config file, `{domain}` and `{grid_name}` replaced), `cism_groups` (prefix of the
+  instance's CISM groups in the par file, below), `dt_cism` (CISM time step [yr]), `out_cism`
+  (schedule of CISM's output file) and `cism_vars` (its variables).
 - **Source:** [`src/backends/ice/kryos_ice_cism.f90`](https://github.com/fesmc/kryos/blob/main/src/backends/ice/kryos_ice_cism.f90);
   the API: `cism_api/cism_api.F90` of the fork, tested against `cism_driver` by
   `tests/cism_api/run_tests.sh` (bit for bit, restart round trips).
-- **Par files:** `par/kryos_Greenland_cism.nml` with the CISM physics in
-  `par/cism/GRL-16KM.config` (no floating ice: `float_zero`); `par/kryos_Antarctica_cism.nml`
-  (ice on ANT-32KM, sub-shelf melt from `marine_shelf`) with `par/cism/ANT-32KM.config`: ice
-  shelves, the calving front held at its initial position (`grid_mask`), Schoof friction with a
-  Coulomb coefficient by bed elevation, sub-shelf melt weighted by the floating fraction
-  (`grounding_line_bmlt = floating_fraction`).
-  `runme` copies `par/cism` into each run folder (`dir-special` in `.runme/info.json`), so a run
-  keeps the config it ran with. `-p` does not reach CISM's options: a variant is a new file in
-  `par/cism/` (design: [section 10](dev/cism-backend-design.md#10-open-decisions-cism-parameters)).
+- **Par files:** both domains share `par/cism/base.config`. `par/kryos_Greenland_cism.nml`
+  (groups `&cism_grl_*`): no floating ice (`float_zero`), a constant power law.
+  `par/kryos_Antarctica_cism.nml` (groups `&cism_ant_*`; ice on ANT-32KM, sub-shelf melt from
+  `marine_shelf`): ice shelves, the calving front held at its initial position (`grid_mask`),
+  Schoof friction with a Coulomb coefficient by bed elevation, sub-shelf melt weighted by the
+  floating fraction (`grounding_line_bmlt = floating_fraction`). `runme` copies `par/cism` into
+  each run folder (`dir-special` in `.runme/info.json`).
 
-## What kryos sets and what CISM's config sets
+## What kryos sets, what the par file sets and what CISM's config sets
 
-CISM's config file holds the physics (velocity solver, sliding, calving, thermal model, ...).
-kryos sets, overriding the file: the grid (`[grid] ewn nsn dew dns`, the instance grid), the
-time (`[time] tstart dt tend`) and the output file (`[CF output] name frequency variables`, when
-`out_cism` is scheduled). The initial fields come from kryos in memory, so the config file has no
-`[CF input]`. The config file must set `smb_input_units = mm_we_per_yr` (`[climate]`) and
-`bmlt_float_method = file` (`[basal_melt]`); `geothermal_method = file` (`[geothermal]`) uses
-the imported `Q_geo`.
+Three layers, each overriding the one before:
+
+1. **CISM's config file** (`config`): the physics shared by the instances (velocity solver,
+   thermal model, flow law, ...). The initial fields come from kryos in memory, so it has no
+   `[CF input]`. It must set `smb_input_units = mm_we_per_yr` (`[climate]`) and
+   `bmlt_float_method = file` (`[basal_melt]`); `geothermal_method = file` (`[geothermal]`) uses
+   the imported `Q_geo`.
+2. **The instance's CISM groups** in the par file: with `cism_groups = "cism_ant"`, each group
+   `&cism_ant_<section>` sets `key = value` of CISM's `[<section>]` (added or replaced), e.g.
+
+   ```fortran
+   &cism_ant_basal_physics
+       sliding_law      = "schoof"
+       coulomb_c_hi     = 0.5
+   /
+   ```
+
+   Strings are quoted, lists comma or space separated; values go to CISM as text, and CISM's own
+   parser reads them. Groups are per domain, so `runme -p cism_ant_basal_physics.coulomb_c_hi=0.4`
+   and ensemble sampling reach one domain only, as for Yelmo's groups. The `[CF ...]` sections
+   (spaces in their names) and the keys kryos sets cannot be set by a group (fatal). Each setting
+   is logged with its group.
+3. **kryos**: the grid (`[grid] ewn nsn dew dns`, the instance grid), the time (`[time] tstart dt
+   tend`) and the output file (`[CF output] name frequency variables`, when `out_cism` is
+   scheduled).
+
+CISM stops at `cism_init` if a section or key of the result is read by no code (`cism_init` with
+`strict`): a misspelt key or a key in the wrong section is an error, not a default silently kept.
+`cism.log` lists each one.
 
 ## Exchange
 
@@ -117,7 +138,7 @@ each scheduled time, with the variables of `cism_vars` (CISM's names). The defau
 - No thermal forcing (`tf_shlf`) yet: sub-shelf melt comes in as `bmb_shlf`.
 - An exact continuation needs zero velocities on the grid's edge: CISM's restart file holds the
   velocities on the inner vertices only. A grid with ice on its edge needs `global_bc = no_ice`
-  (as `GRL-16KM.config`) or `no_penetration` with `restart_extend_velo = .true.`; with `outflow`
+  (as `base.config`) or `no_penetration` with `restart_extend_velo = .true.`; with `outflow`
   a continuation differs from the uninterrupted run in the edge cells.
 - The ice CISM removes at the grid's edge (`no_ice`: the cells next to the edge are kept ice free;
   `outflow`: ice that leaves the grid) is in no flux: `smb + bmb + cmb` misses it, `mb_net`

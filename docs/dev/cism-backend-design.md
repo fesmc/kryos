@@ -166,7 +166,8 @@ Bindings:
 - `end`: `cism_end`; `cism_api_mpi_end` after the last instance.
 
 Par file: an instance group with `backend = "cism"`, `config = "par/cism/<grid>.config"`
-(physics options only; grid, time and file names come from kryos), `dt_cism`.
+(physics options only; grid, time and file names come from kryos), `dt_cism`. (Since section 10:
+`config = "par/cism/base.config"` and per-domain groups `&<cism_groups>_<section>`.)
 
 ## 5. Build
 
@@ -291,17 +292,20 @@ The check of the melt exchange is pointwise: CISM weights the melt with `f_groun
 geometry at the start of its last step, while its output holds the geometry at the end, so sums
 over floating ice do not close from the output files.
 
-## 10. Open decisions: CISM parameters
+## 10. CISM parameters
 
-Status 2026-12-04: open. Today each ice instance names one CISM config file (`config` in its
-instance group, e.g. `par/cism/ANT-32KM.config`); kryos sets grid, time and output in memory, the
-file sets the physics. `runme` copies `par/cism` into the run folder (`dir-special`), but `-p` and
-ensemble sampling do not reach CISM's options: runme reads namelist, TOML, JSON and `.jl`, with
-one level of groups (`group.name`), and CISM's `[section] key = value` files are none of these.
-A variant is therefore a new config file.
+Status 2026-12-04: **decided, B**, with a shared base config and CISM's strict check (below).
 
-The question is where per-domain CISM parameters live, given that Yelmo's sit in namelist groups
-per domain while CISM has one file per domain:
+Before, each ice instance named one CISM config file (`par/cism/ANT-32KM.config`,
+`par/cism/GRL-16KM.config`); kryos set grid, time and output in memory, the file the physics.
+`runme` copies `par/cism` into the run folder (`dir-special`), but `-p` and ensemble sampling did
+not reach CISM's options: runme reads namelist, TOML, JSON and `.jl`, with one level of groups
+(`group.name`), and CISM's `[section] key = value` files are none of these. A variant was a new
+config file.
+
+The question was where per-domain CISM parameters live, given that Yelmo's sit in namelist groups
+per domain (`&ice_ant` names `yelmo = "yelmo_ant"`, which names `ytill_ant`, ...) while CISM had one
+file per domain:
 
 - **A. runme reads CISM's format** (a new file type). `-p` and sampling would work on the file,
   but two CISM instances (NH and ANT) have the same sections, which collide in runme's flat
@@ -318,3 +322,33 @@ Policy that constrains all three: the fork `fesmc/CISM` changes CISM as little a
 preferably only in `cism_api`, so that it follows upstream `trough`. Packaging is decided:
 configme clones CISM (package `cism`, clone-only, `clone_policy = "prompt"`) at the commit the
 kryos manifest pins; CISM builds with its own CMake scripts; Gate A reruns on every bump.
+
+A runme file type for CISM's format (A) would be about 50 lines in runme, but `configparser` fails on
+the repeated `[CF output]` sections and drops comments on writing, runme stages par files into the
+run folder's root (so the `config` path changes), and a key held by several files is written into
+all of them, so `basal_physics.coulomb_c_hi` would set ANT and GRL alike. A prefix per domain in one
+CISM file (`[ant.basal_physics]`, filtered in `cism_api`) has two dots where runme expects
+`group.name`. B needs no change in runme or in CISM's core.
+
+As built (2026-12-04):
+
+- `cism_api`: `cism_init(..., strict)`. With `strict`, a section or key of the config (file and
+  host settings) that no code read is fatal, after `CheckSections` has logged each one. CISM's own
+  `ConfigSetValue` (upstream `glimmer_config`) adds or replaces a key in memory; nothing else in
+  CISM changed.
+- Adapter: instance key `cism_groups` (prefix). Each group `&<prefix>_<section>` of the par file
+  (found with `nml_group_names`, keys with `nml_group_keys`) becomes `cism_setting_t(section, key,
+  value)`: quotes removed, commas as spaces, CISM parses the text. Order: config file, then the
+  groups, then kryos' grid, time and `[CF output]`; a group that sets one of kryos' keys, or a
+  `[CF ...]` section (spaces in the name), is fatal. The adapter calls `cism_init` with
+  `strict = .true.` always.
+- Par files: one `par/cism/base.config` for all instances; what differs between GRL-16KM and
+  ANT-32KM (velocity solver, sliding law and coefficients, grounding-line melt, calving) is in
+  `&cism_grl_*` and `&cism_ant_*`. Base + groups equal the former files key for key (only the
+  title attribute of CISM's files changed); the check is in the gate log.
+
+C (a backend-agnostic parameter set) is not built: only a few calibrated parameters map one to one
+between Yelmo, CISM and the plastic backend (the comparison is in
+[ice-parameters.md](ice-parameters.md)). Sub-shelf melt and the geothermal flux are already
+backend-agnostic, as fields of the shelf and ghf components. What is shared across backends is the
+regional basal-friction factor, as a field: planned in [ice-parameters.md](ice-parameters.md#plan-a-regional-friction-field-for-cism).

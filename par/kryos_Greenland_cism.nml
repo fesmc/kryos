@@ -1,6 +1,7 @@
 ! kryos par file: Greenland (GRL-16KM) with the ice backend cism (CISM's Glissade, docs/backend-cism.md), from
 ! par/kryos_Greenland.nml (the yelmo setup) with the ice instance replaced and Yelmo's groups removed. The CISM
-! physics are in par/cism/GRL-16KM.config. Gate B of docs/dev/cism-backend-design.md: 1 kyr, restart bundle at 500 yr.
+! physics are in par/cism/base.config and the groups &cism_grl_*. Gate B of docs/dev/cism-backend-design.md: 1 kyr,
+! restart bundle at 500 yr.
 ! Build kryos with cism=1 and start kryos.x with srun -n 1 (CISM is an MPI code).
 
 &kryos
@@ -117,10 +118,30 @@
     out_2D    = "out_2D"
     out_1D    = "out_1D"
     out_vars  = ""
-    config    = "par/cism/{grid_name}.config"
-    dt_cism   = 1.0
-    out_cism  = "out_2D"
-    cism_vars = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied calving_thck artm smb"
+    config      = "par/cism/base.config"
+    cism_groups = "cism_grl"
+    dt_cism     = 1.0
+    out_cism    = "out_2D"
+    cism_vars   = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied calving_thck artm smb"
+/
+
+! CISM settings of ice_grl over par/cism/base.config: [section] key = value of CISM, one group per section
+! (kryos_ice_cism). No floating ice; basal friction a constant power law (no inversion): a technical setup
+! (Gate B), not a calibrated one.
+
+&cism_grl_velocity_solver
+    nonlinear_method   = "picard"
+    nonlinear_maxiters = 50
+/
+
+&cism_grl_basal_physics
+    sliding_law      = "powerlaw"
+    powerlaw_c_const = 2.0e4
+/
+
+&cism_grl_calving
+    calving_law    = "float_zero"
+    calving_domain = "everywhere"
 /
 
 &geo_grl

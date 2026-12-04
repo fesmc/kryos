@@ -1,7 +1,8 @@
 ! kryos par file: Antarctica (ice on ANT-32KM) with the ice backend cism (CISM's Glissade, docs/backend-cism.md), from
 ! par/kryos_Antarctica.nml (the yelmo setup) with the ice instance replaced and Yelmo's groups removed. The CISM
-! physics are in par/cism/ANT-32KM.config. Gate C of docs/dev/cism-backend-design.md: 1 kyr, restart bundle at 500 yr,
-! sub-shelf melt from the shelf (marine_shelf, quad-nl). Build kryos with cism=1 and start kryos.x with srun -n 1.
+! physics are in par/cism/base.config and the groups &cism_ant_*. Gate C of docs/dev/cism-backend-design.md: 1 kyr,
+! restart bundle at 500 yr, sub-shelf melt from the shelf (marine_shelf, quad-nl). Build kryos with cism=1 and start
+! kryos.x with srun -n 1.
 
 &kryos
     domains         = "Antarctica"   ! yelmox domain.name
@@ -117,10 +118,56 @@
     out_2D    = "out_2D"
     out_1D    = "out_1D"
     out_vars  = ""
-    config    = "par/cism/{grid_name}.config"
-    dt_cism   = 1.0
-    out_cism  = "out_2D"
-    cism_vars = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied bmlt_float calving_thck calving_mask coulomb_c artm smb"
+    config      = "par/cism/base.config"
+    cism_groups = "cism_ant"
+    dt_cism     = 1.0
+    out_cism    = "out_2D"
+    cism_vars   = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied bmlt_float calving_thck calving_mask coulomb_c artm smb"
+/
+
+! CISM settings of ice_ant over par/cism/base.config: [section] key = value of CISM, one group per section
+! (kryos_ice_cism). Ice shelves; a technical setup (Gate C), not a calibrated one.
+
+&cism_ant_velocity_solver
+    ! accelerated Picard with a relative residual |Ax-b|/|b| < 1e-7: CISM's absolute L2 target (1e-4) grows
+    ! harder with the domain; with picard, 50 iterations, 41 of 42 solves did not converge on ANT-32KM (residual
+    ! up to 5e-2), with this all converge in a quarter of the time of 200 iterations against the absolute target
+    nonlinear_method   = "accelerated_picard"
+    nonlinear_residual = "relative_l2norm"
+    nonlinear_maxiters = 100
+/
+
+&cism_ant_basal_physics
+    ! Schoof: tau_b = Cp Cc N u^(1/m) / (Cp^m u + (Cc N)^m)^(1/m): the power law (Cp) at low speed, Coulomb
+    ! (Cc N) at high. Cc from the bed elevation, log-linear from coulomb_c_lo (topg <= bed_lo) to coulomb_c_hi
+    ! (topg >= bed_hi), computed at every diagnostic solve, the first included (topg - eus = z_bed - z_sl in kryos)
+    sliding_law               = "schoof"
+    powerlaw_c_const          = 1.0e4
+    coulomb_c_method          = "constant"
+    elevation_based_coulomb_c = .true.
+    coulomb_c_lo              = 0.05
+    coulomb_c_hi              = 0.5
+    coulomb_c_bed_lo          = -700.
+    coulomb_c_bed_hi          = 500.
+    effecpress_method         = "overburden"
+/
+
+&cism_ant_grounding_line
+    ! sub-shelf melt weighted by the floating fraction 1 - f_ground_cell (the export f_grnd); the default (none)
+    ! zeroes it in every cell grounded at its centre, half the melt the shelf delivers to floating ice (Gate C)
+    grounding_line_bmlt = "floating_fraction"
+/
+
+&cism_ant_calving
+    ! grid_mask: ice is removed in the cells that were ice-free ocean at the start (calving_mask, kept in the
+    ! restart file): the front does not advance beyond its initial position, and shelves can thin and retreat.
+    ! calve_at_startup: at a cold start (not on restart), before the first velocity solve: removes the icebergs
+    ! of the regridded topography (thin floating patches off the coast, with no grounded ice to hold them: the
+    ! velocity solve is singular there, CFL abort at t = 0)
+    calving_law      = "grid_mask"
+    calving_domain   = "ocean_edge"
+    remove_icebergs  = .true.
+    calve_at_startup = .true.
 /
 
 &geo_ant
