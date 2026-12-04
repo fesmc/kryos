@@ -732,3 +732,17 @@ with the relative residual converged every step, 63 s per 20 yr); (3) `grounding
 85 % of the melt delivered to floating ice at 1000 yr, missing 503 of 782 partly grounded cells
 (`floating_fraction`: 97 %, the rest the front cells of (b)); (4) the shelf's output file holds `bmb_shlf` in m ice/yr,
 its export × ρ_i in kg m⁻² yr⁻¹.
+
+## Phase 2, ice = cism: CISM parameters in namelist groups (2026-12-04)
+
+kryos `cism-par-groups` 0752c71 (the adapter reads `&<cism_groups>_<section>`; `par/cism/base.config` + `&cism_grl_*`,
+`&cism_ant_*` in place of `GRL-16KM.config`, `ANT-32KM.config`), CISM fork `kryos-api-strict` 9f9eb483 (`cism_init`
+`strict`). Albedo, the Gate stack's environment (ifx 2024.0, Intel MPI 2021.6); stack and scripts in
+`kryos-work/cism-par-groups` (`check.sh grl|ant`). Base + groups equal the former files key for key (only the title
+attribute of CISM's files differs).
+Gate A (`tests/cism_api/run_tests.sh`) on 9f9eb483: **PASS**.
+GRL-16KM and ANT-32KM, 0 to 200 yr with bundles at 100 and 200 yr, then from the 100-yr bundle to 200 yr: **PASS** on
+both. (1) Strict: no config section or key unread (the runs would stop at `cism_init`). (2) The full run equals the
+Gate B / Gate C run of the old configs bit for bit at their common times (2D at 0 and 200 yr, 1D every 10 yr; every
+output file). (3) cont == full bit for bit (the 200-yr bundle, 25 to 26 files, and the outputs at common times).
+Wall time: GRL 6 min full, 3 min cont; ANT 15 min full, 7 min cont (one rank).
