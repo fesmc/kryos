@@ -186,10 +186,13 @@
 /
 
 &ice_cism
-    ! CISM's Glissade dycore (docs/backend-cism.md): the physics from CISM's config file; kryos sets the grid,
-    ! the time step and the output file. Imports in CISM's units: smb_input_units = mm_we_per_yr and
-    ! bmlt_float_method = file in the config file.
+    ! CISM's Glissade dycore (docs/backend-cism.md): the physics from CISM's config file and the instance's CISM
+    ! groups; kryos sets the grid, the time step and the output file. Imports in CISM's units:
+    ! smb_input_units = mm_we_per_yr and bmlt_float_method = file in the config file.
     config        = "par/cism/{grid_name}.config"   ! CISM config file ({domain}, {grid_name})
+    cism_groups   = ""                         ! prefix of the groups &<cism_groups>_<section> of the par file, whose
+                                               ! keys override CISM's [section] (e.g. "cism_ant": &cism_ant_calving);
+                                               ! "" = none
     dt_cism       = 1.0                        ! [yr] CISM time step; the instance's step must be a multiple
     out_cism      = "none"                     ! schedule of <instance>_cism.nc (CISM's own output file)
     cism_vars     = "thk usurf topg velnorm uvel vvel temp f_ground_cell acab_applied bmlt_applied calving_thck artm smb"

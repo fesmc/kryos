@@ -3,8 +3,11 @@ module kryos_ice_cism
     ! module (docs/backend-cism.md, docs/dev/cism-backend-design.md). Goes through cism_api only, the
     ! host interface of the CISM fork (fesmc/CISM, branch kryos-api); never model%... itself.
     !
-    ! CISM's config file (instance key `config`) gives the physics; kryos sets the grid ([grid] ewn nsn
-    ! dew dns), the time step ([time] dt = dt_cism), the start time and the output file. The initial
+    ! CISM's config file (instance key `config`) gives the physics, which the instance's CISM groups of
+    ! the par file override (instance key `cism_groups`: &<cism_groups>_<section>, one per CISM section,
+    ! e.g. &cism_ant_basal_physics); kryos sets the grid ([grid] ewn nsn dew dns), the time step
+    ! ([time] dt = dt_cism), the start time and the output file, which the groups cannot set. CISM
+    ! stops on any section or key of the config that it does not read (cism_init strict). The initial
     ! fields are passed in memory: the reference topography at init, then again at PASS_STATE with the
     ! prepared boundary (surface temperature, smb, heat flux), as Yelmo's state is initialised from its
     ! boundary. A restart starts CISM again from its own restart file (cism_end, cism_init).
@@ -20,7 +23,8 @@ module kryos_ice_cism
     use precision,       only: dp
     use fesm_log,        only: LOG_INFO, log_msg, fesm_error, to_str
     use fesm_fields,     only: fields_get, fields_put
-    use nml,             only: nml_read, nml_has_param, nml_replace
+    use nml,             only: nml_read, nml_has_param, nml_replace, nml_group_names, nml_group_keys, nml_key_len, &
+                               nml_group_len
     use kryos_component, only: init_ctx_t, step_time_t, constraints_t, component_write_output, &
                                component_optional, NAME_LEN, PATH_LEN, &
                                PASS_INIT, PASS_GEOMETRY, PASS_STATE, PASS_SPINUP, PASS_RESTART
@@ -42,6 +46,7 @@ module kryos_ice_cism
     type, extends(ice_t) :: cism_ice_t
         type(cism_t) :: cism
         character(len=PATH_LEN) :: config = ""      ! CISM config file (physics), {domain} and {grid_name} replaced
+        type(cism_setting_t), allocatable :: par_settings(:)   ! from the instance's CISM groups of the par file
         real(dp) :: dt_cism = 1.0_dp                ! [yr] CISM time step
         character(len=PATH_LEN) :: out_file = ""    ! CISM's [CF output] file of the stream `cism`, "" = none
         character(len=512) :: cism_vars = ""        ! its variables (CISM names)
@@ -278,11 +283,14 @@ contains
         type(init_ctx_t),  intent(in)    :: ctx
 
         character(len=*), parameter :: proc = "kryos_ice_cism::init"
-        character(len=NAME_LEN) :: out_cism
+        character(len=NAME_LEN) :: out_cism, cism_groups
         logical :: exists
 
         out_cism = "none"
+        cism_groups = ""
         if (nml_has_param(ctx%par_file, ctx%instance, "config"))   call nml_read(ctx%par_file, ctx%instance, "config", self%config)
+        if (nml_has_param(ctx%par_file, ctx%instance, "cism_groups")) &
+            call nml_read(ctx%par_file, ctx%instance, "cism_groups", cism_groups)
         if (nml_has_param(ctx%par_file, ctx%instance, "dt_cism"))  call nml_read(ctx%par_file, ctx%instance, "dt_cism", self%dt_cism)
         if (nml_has_param(ctx%par_file, ctx%instance, "out_cism")) call nml_read(ctx%par_file, ctx%instance, "out_cism", out_cism)
         if (nml_has_param(ctx%par_file, ctx%instance, "cism_vars")) &
@@ -297,7 +305,72 @@ contains
 
         self%out_file = ""
         if (len_trim(out_cism) > 0 .and. trim(out_cism) /= "none") self%out_file = trim(self%name)//"_cism.nc"
+
+        call cism_groups_read(self, ctx%par_file, trim(cism_groups))
     end subroutine group_read
+
+    subroutine cism_groups_read(self, par_file, prefix)
+        ! The CISM settings of the groups &<prefix>_<section> of the par file: each key of such a group
+        ! is `key = value` of CISM's [section]. Values go to CISM as text (quotes removed, commas of a
+        ! list as spaces). The settings kryos makes (grid, time, CF sections) are refused here.
+        class(cism_ice_t), intent(inout) :: self
+        character(len=*),  intent(in)    :: par_file
+        character(len=*),  intent(in)    :: prefix
+
+        character(len=*), parameter :: proc = "kryos_ice_cism::init"
+        character(len=nml_group_len), allocatable :: groups(:)
+        character(len=nml_key_len),   allocatable :: keys(:)
+        character(len=256) :: value
+        character(len=:), allocatable :: section
+        integer :: i, j, n
+
+        allocate(self%par_settings(0))
+        if (len(prefix) == 0) return
+
+        groups = nml_group_names(par_file)
+        n = 0
+        do i = 1, size(groups)
+            if (index(trim(groups(i)), prefix//"_") /= 1) cycle
+            n = n + 1
+            section = groups(i)(len(prefix)+2:len_trim(groups(i)))
+            if (index(section, "cf") == 1) &       ! [CF ...]: spaces in CISM's names; kryos writes [CF output]
+                call fesm_error(proc, "CISM's [CF ...] sections cannot be set by a group", &
+                                "instance "//trim(self%name)//": group &"//trim(groups(i)))
+            keys = nml_group_keys(par_file, trim(groups(i)))
+            do j = 1, size(keys)
+                if (reserved(section, trim(keys(j)))) &
+                    call fesm_error(proc, "kryos sets ["//section//"] "//trim(keys(j))//" itself", &
+                                    "instance "//trim(self%name)//": group &"//trim(groups(i)))
+                value = ""
+                call nml_read(par_file, trim(groups(i)), trim(keys(j)), value)
+                value = cism_value(value)
+                self%par_settings = [ self%par_settings, cism_setting_t(section, trim(keys(j)), trim(value)) ]
+                call log_msg(LOG_INFO, "kryos_ice_cism", "["//section//"] "//trim(keys(j))//" = "//trim(value)// &
+                             " (&"//trim(groups(i))//")", "instance "//trim(self%name))
+            end do
+        end do
+        if (n == 0) call fesm_error(proc, "no group &"//prefix//"_<section> in the par file", &
+                                    "instance "//trim(self%name)//": cism_groups = '"//prefix//"'")
+    end subroutine cism_groups_read
+
+    logical function reserved(section, key)
+        ! A setting that start makes from the instance (grid, time step, start and end time).
+        character(len=*), intent(in) :: section, key
+        reserved = (section == "grid" .and. (key == "ewn" .or. key == "nsn" .or. key == "dew" .or. key == "dns")) &
+              .or. (section == "time" .and. (key == "dt" .or. key == "tstart" .or. key == "tend"))
+    end function reserved
+
+    function cism_value(raw) result(v)
+        ! A namelist value as CISM's text: quotes removed, the commas of a list as spaces.
+        character(len=*), intent(in) :: raw
+        character(len=len(raw)) :: v
+        integer :: k
+        v = raw
+        do k = 1, len_trim(v)
+            if (v(k:k) == '"' .or. v(k:k) == "'" .or. v(k:k) == ",") v(k:k) = " "
+        end do
+        v = adjustl(v)
+    end function cism_value
 
     subroutine start(self, time, thck, boundary, restart)
         ! cism_init with kryos' grid, time step and output file: from the reference topography and
@@ -314,7 +387,8 @@ contains
         bnd = .false.
         if (present(boundary)) bnd = boundary
 
-        s = [ cism_setting_t("grid", "ewn", to_str(self%nx)), &
+        s = [ self%par_settings, &                      ! the par file's, then kryos' own
+              cism_setting_t("grid", "ewn", to_str(self%nx)), &
               cism_setting_t("grid", "nsn", to_str(self%ny)), &
               cism_setting_t("grid", "dew", real_str(self%x1(2) - self%x1(1))), &
               cism_setting_t("grid", "dns", real_str(self%y1(2) - self%y1(1))), &
@@ -327,15 +401,15 @@ contains
         end if
 
         if (present(restart)) then
-            call cism_init(self%cism, trim(self%config), time=time, settings=s, restart_file=restart)
+            call cism_init(self%cism, trim(self%config), time=time, settings=s, strict=.true., restart_file=restart)
         else if (bnd .and. self%has_bheatflx) then
-            call cism_init(self%cism, trim(self%config), time=time, settings=s, x1=self%x1, y1=self%y1, &
+            call cism_init(self%cism, trim(self%config), time=time, settings=s, strict=.true., x1=self%x1, y1=self%y1, &
                            topg=self%topg, thck=thck, artm=self%artm, smb=self%smb, bheatflx=self%bheatflx)
         else if (bnd) then
-            call cism_init(self%cism, trim(self%config), time=time, settings=s, x1=self%x1, y1=self%y1, &
+            call cism_init(self%cism, trim(self%config), time=time, settings=s, strict=.true., x1=self%x1, y1=self%y1, &
                            topg=self%topg, thck=thck, artm=self%artm, smb=self%smb)
         else
-            call cism_init(self%cism, trim(self%config), time=time, settings=s, x1=self%x1, y1=self%y1, &
+            call cism_init(self%cism, trim(self%config), time=time, settings=s, strict=.true., x1=self%x1, y1=self%y1, &
                            topg=self%topg, thck=thck)
         end if
         if (bnd) then                                   ! the rest of the prepared boundary
